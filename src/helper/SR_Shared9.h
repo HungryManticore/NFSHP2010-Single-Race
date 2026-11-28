@@ -16,11 +16,14 @@ const int kMaxCharges = 5;
 const int kWeaponLevelMin = 1, kWeaponLevelMax = 3;
 const int kMaxAI = 7, kRaceRacersMin = 1, kRaceRacersMax = 7, kHpMin = 1, kHpRacersMax = 6, kHpCopsMax = 6;
 const int kCopRacersMin = 1, kCopRacersMax = 7;
+const int kTrafficLevelMax = 5, kTrafficPercentMax = 500;  // level n = n x 100 % (-1 = the event's own)
 
 struct Conditions {
     int eventMode, time, weather, timeProgression, difficulty;
     int raceRacers, hpRacers, hpCops, copRacers;
     int weaponsMode, charges[kWeaponCount], weaponLevel;
+    int traffic;     // -1 = event default, 0..kTrafficLevelMax
+    int trafficPct;  // ini [Traffic] Density as read (-1 = empty)
     int menuKey;   // ini [Overlay] Key (default F5)
     int fontSize;  // ini [Overlay] FontSize, 0 = automatic
 };

@@ -73,7 +73,7 @@ int g_row;
 enum Tab { kTabSetup, kTabWeapons, kTabCount };
 const char* const kTabNames[kTabCount] = {"Race setup", "Weapons"};
 int g_tab;
-enum { kRowTabs, kRowMode, kRowTime, kRowTimeProgression, kRowWeather, kRowDifficulty, kRowRacers, kRowCops, kRowWeaponLevel, kRowWeapons, kRowFirstCharge };
+enum { kRowTabs, kRowMode, kRowTime, kRowTimeProgression, kRowWeather, kRowTraffic, kRowDifficulty, kRowRacers, kRowCops, kRowWeaponLevel, kRowWeapons, kRowFirstCharge };
 int VisibleRows(int* ids) {
     int n = 0;
     ids[n++] = kRowTabs;
@@ -82,6 +82,7 @@ int VisibleRows(int* ids) {
         ids[n++] = kRowTime;
         ids[n++] = kRowTimeProgression;
         ids[n++] = kRowWeather;
+        ids[n++] = kRowTraffic;
         ids[n++] = kRowDifficulty;
         ids[n++] = kRowRacers;
         if (M.eventMode == kModeHotPursuit) ids[n++] = kRowCops;
@@ -203,6 +204,11 @@ void OpenMenu() {
 
 void CloseMenu(bool save) {
     if (save) SR_SetConditions(M);
+    if (save) {
+        Conditions t = SR_GetConditions();
+        if (t.traffic < 0) SR_Log("conditions menu saved: traffic event default");
+        else SR_Log("conditions menu saved: traffic level %d (%d %%)", t.traffic, t.trafficPct);
+    }
     g_menuOpen = false;
     g_blockUntil = Now() + 400;
     g_waitPadRelease = true;
@@ -250,6 +256,7 @@ void Step(int dir) {
     else if (id == kRowTime) M.time = (M.time + dir + kTimeCount) % kTimeCount;
     else if (id == kRowTimeProgression) M.timeProgression = !M.timeProgression;
     else if (id == kRowWeather) M.weather = (M.weather + dir + kWeatherCount) % kWeatherCount;
+    else if (id == kRowTraffic) M.traffic = (M.traffic + 1 + dir + kTrafficLevelMax + 2) % (kTrafficLevelMax + 2) - 1;  // -1..5, wraps
     else if (id == kRowRacers || id == kRowCops) StepCount(id, dir);
     else if (id == kRowWeaponLevel)
         M.weaponLevel = (M.weaponLevel - kWeaponLevelMin + dir + kWeaponLevelMax - kWeaponLevelMin + 1) %
@@ -362,7 +369,7 @@ void PromptBar(const Prompt* ps, int n, ImU32 col) {
 void MeasureLayout() {
     const float em = g_fontPx;
     char up[64], v[64];
-    const char* labels[] = {"Mode", "Time of day", "Time progression", "Weather", "Difficulty", "Racers", "Cops", "Weapon level", "Weapons"};
+    const char* labels[] = {"Mode", "Time of day", "Time progression", "Weather", "Traffic", "Difficulty", "Racers", "Cops", "Weapon level", "Weapons"};
     float lw = 0, vw = 0;
     for (const char* l : labels) { float t = TextW(g_fontIt, Upper(l, up, 64)); if (t > lw) lw = t; }
     for (int w = 0; w < kWeaponCount; ++w) {
@@ -376,6 +383,7 @@ void MeasureLayout() {
     for (int i = 0; i < kTimeCount; ++i) value(kTimeNames[i]);
     for (int i = 0; i < kWeatherCount; ++i) value(kWeatherLabels[i]);
     for (int i = 0; i < kDifficultyCount; ++i) value(kDifficultyNames[i]);
+    value("Event default");
     value("Classic Hot Pursuit");
     value("Custom");
     value("10");
@@ -461,6 +469,9 @@ void DrawMenu() {
         Row(kRowTime, "Time of day", kTimeNames[M.time]);
         Row(kRowTimeProgression, "Time progression", M.timeProgression ? "On" : "Off");
         Row(kRowWeather, "Weather", kWeatherLabels[M.weather]);
+        char tr[8];
+        sprintf(tr, "%d", M.traffic);
+        Row(kRowTraffic, "Traffic", M.traffic < 0 ? "Event default" : tr);
         Row(kRowDifficulty, "Difficulty", kDifficultyNames[M.difficulty]);
         char r[8], c[8];
         if (M.eventMode == kModeHotPursuit) {

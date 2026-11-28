@@ -20,6 +20,7 @@ struct Settings {
     int raceRacers, hpRacers, hpCops, copRacers;
     int weaponsMode, charges[kWeaponCount], weaponLevel;
     int copRespawn;  // -1 = the difficulty's own
+    int trafficPct;  // ini [Traffic] Density, percent; -1 = the event's own
 };
 static Settings g_set;
 
@@ -42,6 +43,7 @@ static Settings ReadEventSettings() {
     EnsureKey("HotPursuit", "Racers", "3");
     EnsureKey("HotPursuit", "Cops", "4");
     EnsureKey("HotPursuit", "CopRespawnTime", "");
+    EnsureKey("Traffic", "Density", "");
     EnsureKey("CopHotPursuit", "Racers", "7");
     EnsureKey("Weapons", "Mode", "Classic");
     EnsureKey("Weapons", "Level", "1");
@@ -60,6 +62,26 @@ static Settings ReadEventSettings() {
     s.weaponsMode = !_stricmp(IniString("Weapons", "Mode", "Classic").c_str(), "Custom") ? kWeaponsCustom : kWeaponsClassic;
     for (int w = 0; w < kWeaponCount; ++w) s.charges[w] = Clamp(IniInt("Weapons", kWeaponKeys[w], kDefaultCharges[w]), 0, kMaxCharges);
     s.weaponLevel = Clamp(IniInt("Weapons", "Level", 1), 1, 3);
+    {   // [Traffic] Density: percent of the normal traffic (empty = the event's own); over 500 crashes / culls cars
+        std::string td = IniString("Traffic", "Density", "");
+        const char* q = td.c_str();
+        while (*q == ' ' || *q == '\t') ++q;
+        s.trafficPct = -1;
+        if (*q) {
+            const char* d = q;
+            long n = 0;
+            for (; *d >= '0' && *d <= '9'; ++d) n = n < 100000 ? n * 10 + (*d - '0') : n;
+            while (*d == ' ' || *d == '\t') ++d;
+            static std::string warned;  // each bad value is logged once (the settings are re-read often)
+            bool say = warned != td;
+            if (say) warned = td;
+            if (d == q || *d) { if (say) Log("ini [Traffic] Density=%s is not a whole number - the event's own traffic is used", q); }
+            else if (n > sr::kTrafficPercentMax) {
+                if (say) Log("ini [Traffic] Density=%ld is more than %d - %d is used", n, sr::kTrafficPercentMax, sr::kTrafficPercentMax);
+                s.trafficPct = sr::kTrafficPercentMax;
+            } else s.trafficPct = (int)n;
+        }
+    }
     std::string rt = IniString("HotPursuit", "CopRespawnTime", "");
     s.copRespawn = -1;
     {
@@ -313,6 +335,12 @@ static int __cdecl Hook_GetChallengeParam(lua_State* L) {
         put(secs);
         Log("difficulty %s: AICopRespawnAfterWreckTime %.0f s (%s; event %.0f)", kDifficultyNames[df], secs,
             g_set.copRespawn >= 0 ? "ini CopRespawnTime" : "difficulty default", was);
+    } else if (!strcmp(key, "TrafficDensity") && t == LUA_TNUMBER) {
+        // Primitive.SetTrafficDensityOverride: SetTrafficDensity(true, GetChallengeParam("TrafficDensity") / 100)
+        if (g_set.trafficPct >= 0) {
+            put((double)g_set.trafficPct);
+            Log("traffic density %d %% (ini [Traffic] Density; event %.0f %%)", g_set.trafficPct, was);
+        } else Log("traffic density: event's own %.0f %%", was);
     } else if (m == kHotPursuit && !strcmp(key, "UseDelayCopRespawn") && (t == 1 || t == LUA_TNUMBER)) {
         lua_settop(L, -2);
         if (t == 1) lua_pushboolean(L, 1);
@@ -594,6 +622,8 @@ sr::Conditions SR_GetConditions() {
     c.weaponsMode = s.weaponsMode;
     for (int w = 0; w < kWeaponCount; ++w) c.charges[w] = s.charges[w];
     c.weaponLevel = s.weaponLevel;
+    c.trafficPct = s.trafficPct;
+    c.traffic = s.trafficPct < 0 ? -1 : (s.trafficPct + 50) / 100 > sr::kTrafficLevelMax ? sr::kTrafficLevelMax : (s.trafficPct + 50) / 100;
     c.menuKey = MenuKeyFromIni();
     c.fontSize = IniInt("Overlay", "FontSize", 0);
     return c;
@@ -614,6 +644,11 @@ void SR_SetConditions(const sr::Conditions& c) {
     put("Weapons", "Mode", c.weaponsMode == kWeaponsCustom ? "Custom" : "Classic");
     num("Weapons", "Level", c.weaponLevel);
     for (int w = 0; w < kWeaponCount; ++w) num("Weapons", kWeaponKeys[w], c.charges[w]);
+    {   // traffic: a hand-typed percentage between levels stays unless the level was changed in the menu
+        int cur = c.trafficPct < 0 ? -1 : (c.trafficPct + 50) / 100 > sr::kTrafficLevelMax ? sr::kTrafficLevelMax : (c.trafficPct + 50) / 100;
+        if (c.traffic < 0) put("Traffic", "Density", "");
+        else if (c.traffic != cur) num("Traffic", "Density", c.traffic * 100);
+    }
     // the game thread re-reads the ini at the next launch
 }
 
