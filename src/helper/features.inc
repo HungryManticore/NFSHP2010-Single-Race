@@ -466,6 +466,32 @@ static bool WriteCharges(uint32_t set, const int* charges, int level) {
     return true;
 }
 
+
+// 12 (port of the Remastered helper v44): AI cop weapon timing. The Single Race AI set is a copy of the online set
+// (Recharge 0, UseDelay spike / roadblock 20 s, heli 30, EMP 15), so cops fired a weapon every 20 s and ran out early.
+// Weapon data: +0 Count, +4 Recharge (f32 s), +8 UseDelay (f32 s), +0xC recharge flag (byte). Per difficulty
+// {Recharge, UseDelay} for weapons 4-7 (spike, EMP, roadblock, heli) of the AI set only; 0 charges -> no recharge.
+static const float kCopWeaponTiming[3][4][2] = {
+    {{45, 90}, {45, 90}, {120, 90}, {60, 180}},  // Easy
+    {{30, 60}, {30, 60}, {60, 60}, {30, 120}},   // Medium
+    {{20, 30}, {20, 40}, {45, 30}, {20, 60}},    // Hard
+};
+static bool WriteCopTiming(uint32_t set, const int* charges, int difficulty) {
+    if (difficulty < 0 || difficulty > 2) difficulty = 1;
+    uint32_t data = *(uint32_t*)(set + 8);
+    for (int w = 4; w < kWeaponCount; ++w) {
+        uint32_t sub = *(uint32_t*)(data + kWeaponFieldOffset[w]);
+        if (!sub || !Readable((void*)sub, 0x30) || *(uint32_t*)(sub + 0xC) != kHashWeapon) return false;
+        uint8_t* d = (uint8_t*)*(uint32_t*)(sub + 8);
+        const float* t = kCopWeaponTiming[difficulty][w - 4];
+        bool on = charges[w] > 0;
+        *(float*)(d + 4) = on ? t[0] : 0.0f;
+        *(float*)(d + 8) = t[1];
+        d[0xC] = on ? 1 : 0;
+    }
+    return true;
+}
+
 static volatile LONG g_weaponsWrittenFor;
 static int __cdecl Hook_WeaponsForCompetitor(lua_State* L) {
     LONG m = g_srMode, ev = g_srEventId;
@@ -485,6 +511,13 @@ static int __cdecl Hook_WeaponsForCompetitor(lua_State* L) {
                 s.weaponsMode == kWeaponsCustom ? "Custom" : "Classic", s.weaponLevel, charges[0], charges[1], charges[2],
                 charges[3], charges[4], charges[5], charges[6], charges[7], copSide ? "cop" : "racer",
                 okA ? "" : " - AI SET NOT WRITTEN", okP ? "" : " - PLAYER SET NOT WRITTEN");
+            static const char* kDiffNames[] = {"Easy", "Medium", "Hard"};
+            int df = s.difficulty < 0 || s.difficulty > 2 ? 1 : s.difficulty;
+            const float(*t)[2] = kCopWeaponTiming[df];
+            bool okT = g_setAddr[0] && WriteCopTiming(g_setAddr[0], charges, df);
+            Log("weapons: AI cop timing (%s) recharge / use delay s: spike %.0f/%.0f emp %.0f/%.0f roadblock %.0f/%.0f "
+                "heli %.0f/%.0f%s", kDiffNames[df], t[0][0], t[0][1], t[1][0], t[1][1], t[2][0], t[2][1], t[3][0], t[3][1],
+                !g_setAddr[0] ? " - AI SET NOT LOADED" : okT ? "" : " - WRITE FAILED");
         }
     }
     return g_origWeaponsForCompetitor(L);

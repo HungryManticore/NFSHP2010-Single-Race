@@ -1,5 +1,7 @@
 // NFS11_SingleRace.asi - Single Race helper for the original Need for Speed Hot Pursuit (2010), NFS11.exe 1.0.5.0.
 // v10 (2026-11-26): names of the 23 Remastered-only routes (RouteNames.h, event set v3) set into empty strings.
+// v12 (2026-11-28): AI cop weapon timing per difficulty (Recharge / UseDelay in the Single Race AI set; port of the
+//   Remastered v44) - cops no longer fire every 20 s and run out early.
 // v11.1 (2026-11-27): message pool overflow guard (pool.inc): a full per-frame pool drops the record instead of
 //   returning null (crash in the vehicle command handler at the loading screen).
 // v11 (2026-11-26): opponents written into the event record at StopTraffic (AI finish-message names, port of the
@@ -53,7 +55,7 @@
 #include <string>
 
 static const DWORD kExpectedTimestamp = 0x4DC1385A;
-static const char* kVersion = "helper 11.1";
+static const char* kVersion = "helper 12";
 #include "VehicleTable.h"
 #include "PaintTable.h"
 
