@@ -6,7 +6,8 @@
 #   copies of existing ones (as Remastered sr_v1/v2): racer slots copy the last entry; cop slots: 4th = 3rd,
 #   5th = 1st, 6th / 7th = 2nd.
 # weapons: sets 2300100 (AI) and 2300101 (player) = copies of the online Hot Pursuit set 744442; the helper writes
-#   the charges and the level into them in memory.
+#   the charges and the level into them in memory. v2: + 2300102 / 2300103 / 2300104, the AI racers' per-car role
+#   sets (helper 15).
 import sys, struct
 from bnd32 import Bundle
 
@@ -77,7 +78,7 @@ def build_balancing(src, out):
 def build_weapons(src, out):
     b = Bundle(open(src, 'rb').read())
     t = b.find(744442)
-    for new in (2300100, 2300101):
+    for new in (2300100, 2300101, 2300102, 2300103, 2300104):
         assert not b.has(new)
         e = bytearray(t['e'])
         struct.pack_into('<Q', e, 0, (struct.unpack_from('<Q', e, 0)[0] & ~0xFFFFFFFF) | new)
@@ -86,7 +87,7 @@ def build_weapons(src, out):
         struct.pack_into('<I', d, HDR + 8, new)
         y = b.add(e, [bytes(d), None, None, None])
     open(out, 'wb').write(b.build())
-    print('weapon sets 2300100 / 2300101 added')
+    print('weapon sets 2300100-2300104 added')
 
 
 if __name__ == '__main__':

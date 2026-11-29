@@ -249,6 +249,19 @@ static void ApplyEventSettings(const char* where) {
     }
     g_eventRacers = racers;
     g_eventCops = cops;
+    if (m != kRace) {  // AI racers' per-car weapon sets (OpponentData +0xC): role (k % 3); the cops keep the AI set
+        uint32_t ap = *(uint32_t*)(d + kFRacers);
+        char b[160] = "";
+        int len = 0;
+        for (int k = 0; k < racers; ++k) {
+            uint32_t inst = Readable((void*)(ap + 4 * k), 4) ? *(uint32_t*)(ap + 4 * k) : 0;
+            if (!inst || !Readable((void*)inst, 0x40) || *(uint32_t*)(inst + 0xC) != kHashOpp) break;
+            uint32_t set = 2300102 + (uint32_t)(k % 3);
+            *(uint32_t*)(inst + 0x20 + 0x0C) = set;
+            len += snprintf(b + len, sizeof b - len, " %d:%u", k + 1, set);
+        }
+        Log("weapons: AI racer per-car sets%s; the cops take the AI set", b);
+    }
     Log("AI count: event %u: %d racers%s (room %d / %d)", id, racers,
         m == kHotPursuit ? (" + " + std::to_string(cops) + " cops").c_str() : "", roomR, roomC);
     // difficulty: balancing ids (read by SetupRaceBalancing at "Post Load")
@@ -436,7 +449,18 @@ static const uint32_t kHashWeaponSet = 0x82D52FAF, kHashWeapon = 0x5D264E2B, kSe
 static const uint32_t kWeaponFieldOffset[kWeaponCount] = {0x1C /*RacerSpikeStrip*/, 0x18 /*RacerEMP*/, 0x10 /*Jammer*/,
     0x14 /*Overdrive*/, 0x04 /*CopSpikeStrip*/, 0x00 /*CopEMP*/, 0x24 /*RoadBlock*/, 0x0C /*Helicopter*/};
 static const uint32_t kOffCopWeaponLevel = 0x08, kOffRacerWeaponLevel = 0x20;
-static uint32_t g_setAddr[2];   // instance addresses found by the scan (AI, player)
+// 15: AI racers only use a per-car set (OpponentData +0xC SpecificWeapons), not the racer weapons of the AI set
+// (port of the Remastered v50 / v51). Roles 2300102 / 2300103 / 2300104 (WEAPONS.BNDL v2, copies of 744442).
+static const int kSetCount = 5;
+static const uint32_t kSetIds[kSetCount] = {kSetAI, kSetPlayer, 2300102, 2300103, 2300104};
+static uint32_t g_setAddr[kSetCount];   // instance addresses found by the scan (AI, player, racer roles 1-3)
+// Racer weapon w (0 spike, 1 EMP, 2 jammer, 3 turbo) in role r (0-2) with n AI racers:
+//   1 racer: everything; 2: spikes + turbo | EMP + jammer; 3+: spikes + turbo | EMP | spikes + jammer.
+static bool RacerRoleHas(int n, int r, int w) {
+    if (n <= 1) return r == 0;
+    if (n == 2) return r == 0 ? (w == 0 || w == 3) : r == 1 ? (w == 1 || w == 2) : false;
+    return r == 0 ? (w == 0 || w == 3) : r == 1 ? w == 1 : (w == 0 || w == 2);
+}
 
 static bool IsSet(uint32_t P, uint32_t id) {
     uint32_t h[3];
@@ -452,9 +476,9 @@ static void ScanSets() {
     uint8_t* a = (uint8_t*)si.lpMinimumApplicationAddress;
     static uint8_t buf[1 << 20];
     int found = 0;
-    for (int k = 0; k < 2; ++k) if (g_setAddr[k] && IsSet(g_setAddr[k], k ? kSetPlayer : kSetAI)) ++found; else g_setAddr[k] = 0;
+    for (int k = 0; k < kSetCount; ++k) if (g_setAddr[k] && IsSet(g_setAddr[k], kSetIds[k])) ++found; else g_setAddr[k] = 0;
     DWORD t0 = GetTickCount();
-    while (found < 2 && a < (uint8_t*)si.lpMaximumApplicationAddress) {
+    while (found < kSetCount && a < (uint8_t*)si.lpMaximumApplicationAddress) {
         MEMORY_BASIC_INFORMATION mi;
         if (!VirtualQuery(a, &mi, sizeof mi)) break;
         uint8_t* next = (uint8_t*)mi.BaseAddress + mi.RegionSize;
@@ -467,7 +491,8 @@ static void ScanSets() {
                 for (size_t i = 0; i + 8 <= got; i += 4) {
                     if (*(uint32_t*)(buf + i) != kHashWeaponSet) continue;
                     uint32_t id = *(uint32_t*)(buf + i + 4);
-                    int k = id == kSetAI ? 0 : id == kSetPlayer ? 1 : -1;
+                    int k = -1;
+                    for (int j = 0; j < kSetCount; ++j) if (kSetIds[j] == id) k = j;
                     if (k < 0 || g_setAddr[k]) continue;
                     uint32_t P = (uint32_t)(p + i) - 0xC;
                     if (IsSet(P, id)) { g_setAddr[k] = P; ++found; }
@@ -477,8 +502,9 @@ static void ScanSets() {
         }
         a = next;
     }
-    Log("weapons: sets %s (AI %08X, player %08X) in %lu ms", found == 2 ? "found" : "NOT all found", g_setAddr[0],
-        g_setAddr[1], GetTickCount() - t0);
+    Log("weapons: sets %s (AI %08X, player %08X, racer roles %08X %08X %08X) in %lu ms",
+        found == kSetCount ? "found" : "NOT all found", g_setAddr[0], g_setAddr[1], g_setAddr[2], g_setAddr[3],
+        g_setAddr[4], GetTickCount() - t0);
 }
 
 static bool WriteCharges(uint32_t set, const int* charges, int level) {
@@ -553,6 +579,17 @@ static int __cdecl Hook_WeaponsForCompetitor(lua_State* L) {
                     side == 0 ? "cop" : "racer", kDiffNames[df], t[0][0], t[0][1], t[1][0], t[1][1],
                     side == 0 ? "roadblock" : "jammer", t[2][0], t[2][1], side == 0 ? "heli" : "turbo", t[3][0], t[3][1],
                     !g_setAddr[0] ? " - AI SET NOT LOADED" : okT ? "" : " - WRITE FAILED");
+            }
+            // racer roles: each role set in use gets its own weapons' counts (others 0), the level and the racer timing
+            int nr = g_eventRacers;
+            for (int r = 0; r < 3 && r < nr; ++r) {
+                int rc[kWeaponCount] = {};
+                for (int w = 0; w < 4; ++w) rc[w] = RacerRoleHas(nr, r, w) ? charges[w] : 0;
+                uint32_t set = g_setAddr[2 + r];
+                bool ok = set && WriteCharges(set, rc, s.weaponLevel) && WriteTiming(set, rc, 0, kRacerWeaponTiming[df]);
+                if (!set) Log("weapons: role set %u NOT LOADED (WEAPONS.BNDL v2 missing?)", kSetIds[2 + r]);
+                else Log("weapons: racer role %d of %d racers (set %u): spike %d emp %d jammer %d turbo %d%s", r + 1, nr,
+                         kSetIds[2 + r], rc[0], rc[1], rc[2], rc[3], ok ? "" : " - WRITE FAILED");
             }
         }
     }

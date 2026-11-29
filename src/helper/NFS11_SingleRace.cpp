@@ -1,5 +1,7 @@
 // NFS11_SingleRace.asi - Single Race helper for the original Need for Speed Hot Pursuit (2010), NFS11.exe 1.0.5.0.
 // v10 (2026-11-26): names of the 23 Remastered-only routes (RouteNames.h, event set v3) set into empty strings.
+// v15 (2026-11-29): AI racers get weapons (port of the Remastered v50 / v51): per-car role sets 2300102-2300104
+//   (WEAPONS.BNDL v2) written into the racers' OpponentData +0xC at launch, each with its role's weapons.
 // v14 (2026-11-29): AI racer weapon timing per difficulty (port of the Remastered v48), as v12 did for the cops.
 // v13 (2026-11-28): traffic density (port of the Remastered v47): ini [Traffic] Density (percent, 0-500, empty =
 //   the event's own) and the menu row Traffic (Event default, 0-5 = n x 100 %); GetChallengeParam("TrafficDensity").
@@ -58,7 +60,7 @@
 #include <string>
 
 static const DWORD kExpectedTimestamp = 0x4DC1385A;
-static const char* kVersion = "helper 14";
+static const char* kVersion = "helper 15";
 #include "VehicleTable.h"
 #include "PaintTable.h"
 
