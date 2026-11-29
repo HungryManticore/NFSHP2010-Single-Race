@@ -504,17 +504,22 @@ static const float kCopWeaponTiming[3][4][2] = {
     {{30, 60}, {30, 60}, {60, 60}, {30, 120}},   // Medium
     {{20, 30}, {20, 40}, {45, 30}, {20, 60}},    // Hard
 };
-static bool WriteCopTiming(uint32_t set, const int* charges, int difficulty) {
-    if (difficulty < 0 || difficulty > 2) difficulty = 1;
+// 14 (port of the Remastered helper v48): the same for the AI racers' weapons 0-3 (spike, EMP, jammer, turbo).
+static const float kRacerWeaponTiming[3][4][2] = {
+    {{45, 90}, {40, 90}, {60, 90}, {90, 90}},  // Easy
+    {{30, 45}, {25, 45}, {40, 45}, {60, 60}},  // Medium
+    {{20, 25}, {15, 30}, {30, 30}, {45, 45}},  // Hard
+};
+// Weapons first..first+3 of the AI set: Recharge / UseDelay from t, flag 1; 0 charges -> no recharge.
+static bool WriteTiming(uint32_t set, const int* charges, int first, const float (*t)[2]) {
     uint32_t data = *(uint32_t*)(set + 8);
-    for (int w = 4; w < kWeaponCount; ++w) {
+    for (int w = first; w < first + 4; ++w) {
         uint32_t sub = *(uint32_t*)(data + kWeaponFieldOffset[w]);
         if (!sub || !Readable((void*)sub, 0x30) || *(uint32_t*)(sub + 0xC) != kHashWeapon) return false;
         uint8_t* d = (uint8_t*)*(uint32_t*)(sub + 8);
-        const float* t = kCopWeaponTiming[difficulty][w - 4];
         bool on = charges[w] > 0;
-        *(float*)(d + 4) = on ? t[0] : 0.0f;
-        *(float*)(d + 8) = t[1];
+        *(float*)(d + 4) = on ? t[w - first][0] : 0.0f;
+        *(float*)(d + 8) = t[w - first][1];
         d[0xC] = on ? 1 : 0;
     }
     return true;
@@ -541,11 +546,14 @@ static int __cdecl Hook_WeaponsForCompetitor(lua_State* L) {
                 okA ? "" : " - AI SET NOT WRITTEN", okP ? "" : " - PLAYER SET NOT WRITTEN");
             static const char* kDiffNames[] = {"Easy", "Medium", "Hard"};
             int df = s.difficulty < 0 || s.difficulty > 2 ? 1 : s.difficulty;
-            const float(*t)[2] = kCopWeaponTiming[df];
-            bool okT = g_setAddr[0] && WriteCopTiming(g_setAddr[0], charges, df);
-            Log("weapons: AI cop timing (%s) recharge / use delay s: spike %.0f/%.0f emp %.0f/%.0f roadblock %.0f/%.0f "
-                "heli %.0f/%.0f%s", kDiffNames[df], t[0][0], t[0][1], t[1][0], t[1][1], t[2][0], t[2][1], t[3][0], t[3][1],
-                !g_setAddr[0] ? " - AI SET NOT LOADED" : okT ? "" : " - WRITE FAILED");
+            for (int side = 0; side < 2; ++side) {  // 0 = cops (weapons 4-7), 1 = racers (0-3)
+                const float(*t)[2] = side == 0 ? kCopWeaponTiming[df] : kRacerWeaponTiming[df];
+                bool okT = g_setAddr[0] && WriteTiming(g_setAddr[0], charges, side == 0 ? 4 : 0, t);
+                Log("weapons: AI %s timing (%s) recharge / use delay s: spike %.0f/%.0f emp %.0f/%.0f %s %.0f/%.0f %s %.0f/%.0f%s",
+                    side == 0 ? "cop" : "racer", kDiffNames[df], t[0][0], t[0][1], t[1][0], t[1][1],
+                    side == 0 ? "roadblock" : "jammer", t[2][0], t[2][1], side == 0 ? "heli" : "turbo", t[3][0], t[3][1],
+                    !g_setAddr[0] ? " - AI SET NOT LOADED" : okT ? "" : " - WRITE FAILED");
+            }
         }
     }
     return g_origWeaponsForCompetitor(L);
