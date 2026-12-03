@@ -98,27 +98,210 @@ static Settings ReadEventSettings() {
     }
     return s;
 }
-static void LoadEventSettings() { g_set = ReadEventSettings(); }
+static void LoadDifficultyTables();
+static void LoadEventSettings() { g_set = ReadEventSettings(); LoadDifficultyTables(); }
 
 // ---- difficulty presets (HP2010 career events; balancing ids from BALANCINGDATA, padded to 7 entries where needed)
+// 16.7: every value is read from the ini at each launch ([Difficulty.Race|HotPursuit|CopHotPursuit|Weapons.<Easy|
+// Medium|Hard>]; written with these defaults on first start). A balancing id that the installed BALANCINGDATA.BNDL
+// doesn't have is ignored (the default is used and logged), so a typo can't hang the race at loading.
 struct RacePreset { const char* source; uint32_t race, profile, shortcuts, cops; float playerScale; };
-static const RacePreset kRacePresets[kDifficultyCount] = {
+static const RacePreset kRaceDefaults[kDifficultyCount] = {
     {"career race 572222 Encore Performance (class 2)", 695386, 745009, 695374, 0, 2.25f},
     {"career race 572224 Spoilt for Choice (class 3)", 695617, 695615, 745472, 0, 2.75f},
     {"career race 695482 Faster than Light (class 5)", 695621, 695624, 745472, 0, 3.0f},
 };
+
 struct HpPreset { const char* source; uint32_t race, profile, shortcuts, cops; float playerScale, respawn, racerTough, copTough[6]; };
-static const HpPreset kHpPresets[kDifficultyCount] = {
+static const HpPreset kHpDefaults[kDifficultyCount] = {
     {"career Hot Pursuit 572362 Escape Lane (class 2)", 674399, 688501, 688502, 688454, 2.25f, 60.f, 0.17f, {0.25f, 0.25f, 0.35f, 0.35f, 0.25f, 0.25f}},
     {"career Hot Pursuit 572392 Hotting Up (class 3)", 674844, 688556, 688557, 688470, 2.75f, 60.f, 0.17f, {0.28f, 0.28f, 0.35f, 0.45f, 0.28f, 0.28f}},
-    {"career Hot Pursuit 572398 Calm before the Storm (class 5)", 674848, 688587, 688588, 688472, 3.0f, 90.f, 0.17f, {0.33f, 0.33f, 0.33f, 0.33f, 0.33f, 0.33f}},
+    // 16.6: Hard's AI racers are Medium's (572392's racer balancing / profile / shortcuts): with 572398's the leader
+    // never gave back a gap (claude/hp2010-hard-leader-escape.md). Cops, toughness and respawn stay Hard's.
+    {"career Hot Pursuit 572398 Calm before the Storm (class 5) cops, 572392 Hotting Up (class 3) racers", 674844, 688556, 688557, 688472, 3.0f, 90.f, 0.17f, {0.33f, 0.33f, 0.33f, 0.33f, 0.33f, 0.33f}},
 };
 struct CopPreset { const char* source; uint32_t shortcuts, hpCops; float playerCopScale, racerTough[7]; };
-static const CopPreset kCopPresets[kDifficultyCount] = {
+static const CopPreset kCopDefaults[kDifficultyCount] = {
     {"career cop event 572318 Point of Impact (cop class 2)", 688600, 744065, 2.25f, {0.25f, 0.25f, 0.22f, 0.2f, 0.2f, 0.2f, 0.2f}},
     {"career cop event 572338 Run to the Hills (cop class 3)", 744211, 744067, 2.5f, {0.35f, 0.32f, 0.3f, 0.27f, 0.24f, 0.22f, 0.2f}},
     {"career cop event 572348 Hard Target (cop class 5)", 688606, 744079, 3.0f, {0.35f, 0.28f, 0.28f, 0.35f, 0.28f, 0.35f, 0.28f}},
 };
+// 12 / 14: AI weapon Recharge / UseDelay (s) per difficulty: cops spike, EMP, roadblock, helicopter; racers spike, EMP,
+// jammer, turbo.
+static const float kCopTimingDefaults[3][4][2] = {
+    {{45, 90}, {45, 90}, {120, 90}, {60, 180}},  // Easy
+    {{30, 60}, {30, 60}, {60, 60}, {30, 120}},   // Medium
+    {{20, 30}, {20, 40}, {45, 30}, {20, 60}},    // Hard
+};
+static const float kRacerTimingDefaults[3][4][2] = {
+    {{45, 90}, {40, 90}, {60, 90}, {90, 90}},  // Easy
+    {{30, 45}, {25, 45}, {40, 45}, {60, 60}},  // Medium
+    {{20, 25}, {15, 30}, {30, 30}, {45, 45}},  // Hard
+};
+
+// the live tables (defaults + ini)
+static RacePreset kRacePresets[kDifficultyCount];
+static HpPreset kHpPresets[kDifficultyCount];
+static CopPreset kCopPresets[kDifficultyCount];
+static float kCopWeaponTiming[3][4][2], kRacerWeaponTiming[3][4][2];
+static char g_presetSource[3][kDifficultyCount][96];
+
+static std::string FmtF(float v) { char b[32]; snprintf(b, sizeof b, "%g", v); return b; }
+static std::string FmtList(const float* v, int n) { std::string s; for (int i = 0; i < n; ++i) { if (i) s += ","; s += FmtF(v[i]); } return s; }
+static std::string FmtTiming(const float (*t)[2]) { std::string s; for (int i = 0; i < 4; ++i) { if (i) s += ","; s += FmtF(t[i][0]) + "/" + FmtF(t[i][1]); } return s; }
+
+// parsers: false (and a log line) on anything malformed - the default then stays
+static bool ParseF(const std::string& s, float& out) {
+    const char* p = s.c_str();
+    while (*p == ' ') ++p;
+    char* e;
+    double v = strtod(p, &e);
+    while (*e == ' ') ++e;
+    if (e == p || *e || !(v > -100000 && v < 100000)) return false;  // negatives: BehindDistance
+    out = (float)v;
+    return true;
+}
+static bool ParseList(const std::string& s, float* out, int n) {
+    float tmp[8];
+    size_t pos = 0;
+    for (int i = 0; i < n; ++i) {
+        size_t c = s.find(',', pos);
+        if ((c == std::string::npos) != (i == n - 1)) return false;
+        if (!ParseF(s.substr(pos, c == std::string::npos ? std::string::npos : c - pos), tmp[i])) return false;
+        pos = c + 1;
+    }
+    memcpy(out, tmp, n * sizeof(float));
+    return true;
+}
+static bool ParseTiming(const std::string& s, float (*out)[2]) {
+    float tmp[4][2];
+    size_t pos = 0;
+    for (int i = 0; i < 4; ++i) {
+        size_t c = s.find(',', pos);
+        if ((c == std::string::npos) != (i == 3)) return false;
+        std::string item = s.substr(pos, c == std::string::npos ? std::string::npos : c - pos);
+        size_t sl = item.find('/');
+        if (sl == std::string::npos || !ParseF(item.substr(0, sl), tmp[i][0]) || !ParseF(item.substr(sl + 1), tmp[i][1])) return false;
+        pos = c + 1;
+    }
+    memcpy(out, tmp, sizeof tmp);
+    return true;
+}
+
+static const char* kDifficultyIniHelp =
+    "\r\n; ---- Difficulty presets (read at every launch; delete a key to get its default back)\r\n"
+    "; Lists: one value per AI car in grid order (racers or cops), or one value for all of them.\r\n"
+    "; Racers.* = the AI racers' rubber band (per car): AheadDistance / BehindDistance (m) with the speed values at\r\n"
+    ";   the start and end of that range (StartSpeedValueAhead -> EndSpeedValueAhead, ...Behind); MaxSpeed / MinSpeed\r\n"
+    ";   = their speed range. Unknown_* fields are values whose meaning isn't known yet.\r\n"
+    "; Shortcuts.* = MinTime (s) and TakingPercentage (%) per AI car. Cops.* = AggressionDelay (s), UseShortcuts (0/1)\r\n"
+    ";   and unknown values per cop (Unknown_ce85c0ee rises with the cop car class - probably a speed cap).\r\n"
+    "; Cop Hot Pursuit Racers.* = the AI racers: AggressionDelay, WeaponAvoidancePercentage, Aggressive (0/1), ...\r\n"
+    "; PlayerToughness = the player's toughness scale (higher = more durable); RacerToughness / CopToughness = AI\r\n"
+    ";   toughness; CopRespawnTime = seconds before a wrecked cop comes back ([HotPursuit] CopRespawnTime, if set,\r\n"
+    ";   overrides it for every difficulty).\r\n"
+    "; [Difficulty.Weapons.*] CopTiming = spike strip, EMP, roadblock, helicopter; RacerTiming = spike strip, EMP,\r\n"
+    ";   jammer, turbo; each recharge/use delay in seconds.\r\n";
+
+#include "balancing.inc"
+
+static void LoadDifficultyTables() {
+    memcpy(kRacePresets, kRaceDefaults, sizeof kRacePresets);
+    memcpy(kHpPresets, kHpDefaults, sizeof kHpPresets);
+    memcpy(kCopPresets, kCopDefaults, sizeof kCopPresets);
+    memcpy(kCopWeaponTiming, kCopTimingDefaults, sizeof kCopWeaponTiming);
+    memcpy(kRacerWeaponTiming, kRacerTimingDefaults, sizeof kRacerWeaponTiming);
+    // first start: the help text, then every section with the defaults
+    if (IniString("Difficulty.Race.Easy", "PlayerToughness", "\x01") == "\x01") {
+        if (FILE* f = fopen(g_ini, "ab")) { fputs(kDifficultyIniHelp, f); fclose(f); }
+    } else if (FILE* f = fopen(g_ini, "rb")) {  // 16.8: replace 16.7's help block (it described record ids)
+        std::string all;
+        char b[4096];
+        size_t n;
+        while ((n = fread(b, 1, sizeof b, f)) > 0) all.append(b, n);
+        fclose(f);
+        size_t a = all.find("; ---- Difficulty presets");
+        if (a != std::string::npos && all.find("Balancing ids are BALANCINGDATA records", a) != std::string::npos) {
+            size_t e = a;
+            while (e < all.size() && all[e] == ';') {  // the block = consecutive comment lines
+                size_t nl = all.find('\n', e);
+                e = nl == std::string::npos ? all.size() : nl + 1;
+            }
+            if (a >= 2 && all.compare(a - 2, 2, "\r\n") == 0) a -= 2;
+            all.replace(a, e - a, std::string(kDifficultyIniHelp).substr(0) + "");
+            if (FILE* w = fopen(g_ini, "wb")) { fwrite(all.data(), 1, all.size(), w); fclose(w); }
+            Log("ini: difficulty help text updated");
+        }
+    }
+    int changed = 0, bad = 0;
+    for (int d = 0; d < kDifficultyCount; ++d) {
+        char sec[64];
+        // 16.8: the record ids are no longer in the ini (their values are); 16.7's id keys are removed
+        auto dropIds = [&]() {
+            static const char* kIdKeys[] = {"RaceBalancing", "RaceProfile", "ShortcutBalancing", "CopBalancing", "HpCopBalancing"};
+            for (const char* k : kIdKeys)
+                if (IniString(sec, k, "\x01") != "\x01") WritePrivateProfileStringA(sec, k, nullptr, g_ini);
+        };
+        auto num = [&](const char* key, float& v) {
+            EnsureKey(sec, key, FmtF(v).c_str());
+            std::string s = IniString(sec, key, "");
+            float x;
+            if (!ParseF(s, x)) { Log("ini [%s] %s=%s is not a number - %g used", sec, key, s.c_str(), v); ++bad; return; }
+            if (x != v) ++changed;
+            v = x;
+        };
+        auto list = [&](const char* key, float* v, int n) {
+            EnsureKey(sec, key, FmtList(v, n).c_str());
+            std::string s = IniString(sec, key, "");
+            float x[8];
+            if (ParseF(s, x[0])) { for (int i = 1; i < n; ++i) x[i] = x[0]; }  // one value for all
+            else if (!ParseList(s, x, n)) { Log("ini [%s] %s=%s needs 1 or %d numbers - defaults used", sec, key, s.c_str(), n); ++bad; return; }
+            if (memcmp(x, v, n * sizeof(float))) ++changed;
+            memcpy(v, x, n * sizeof(float));
+        };
+        auto timing = [&](const char* key, float (*t)[2]) {
+            EnsureKey(sec, key, FmtTiming(t).c_str());
+            std::string s = IniString(sec, key, "");
+            float x[4][2];
+            if (!ParseTiming(s, x)) { Log("ini [%s] %s=%s needs 4 recharge/delay pairs - defaults used", sec, key, s.c_str()); ++bad; return; }
+            if (memcmp(x, t, sizeof x)) ++changed;
+            memcpy(t, x, sizeof x);
+        };
+        const char* dn = kDifficultyNames[d];
+        snprintf(sec, sizeof sec, "Difficulty.Race.%s", dn);
+        RacePreset& r = kRacePresets[d];
+        dropIds();
+        num("PlayerToughness", r.playerScale);
+        changed += LoadBalancingSection(sec, g_bal[0][d][kRoleRace], r.race, bad);
+        changed += LoadBalancingSection(sec, g_bal[0][d][kRoleProfile], r.profile, bad);
+        changed += LoadBalancingSection(sec, g_bal[0][d][kRoleShortcuts], r.shortcuts, bad);
+        snprintf(sec, sizeof sec, "Difficulty.HotPursuit.%s", dn);
+        HpPreset& h = kHpPresets[d];
+        dropIds();
+        changed += LoadBalancingSection(sec, g_bal[1][d][kRoleRace], h.race, bad);
+        changed += LoadBalancingSection(sec, g_bal[1][d][kRoleProfile], h.profile, bad);
+        changed += LoadBalancingSection(sec, g_bal[1][d][kRoleShortcuts], h.shortcuts, bad);
+        changed += LoadBalancingSection(sec, g_bal[1][d][kRoleCops], h.cops, bad);
+        num("PlayerToughness", h.playerScale); num("CopRespawnTime", h.respawn); num("RacerToughness", h.racerTough);
+        list("CopToughness", h.copTough, 6);
+        snprintf(sec, sizeof sec, "Difficulty.CopHotPursuit.%s", dn);
+        CopPreset& c = kCopPresets[d];
+        dropIds();
+        changed += LoadBalancingSection(sec, g_bal[2][d][kRoleShortcuts], c.shortcuts, bad);
+        changed += LoadBalancingSection(sec, g_bal[2][d][kRoleHpCops], c.hpCops, bad);
+        num("PlayerToughness", c.playerCopScale);
+        list("RacerToughness", c.racerTough, 7);
+        snprintf(sec, sizeof sec, "Difficulty.Weapons.%s", dn);
+        timing("CopTiming", kCopWeaponTiming[d]); timing("RacerTiming", kRacerWeaponTiming[d]);
+        // log source: the career event, or "ini" when edited
+        static const char* kModeSec[3] = {"Race", "HotPursuit", "CopHotPursuit"};
+        const char* defs[3] = {kRaceDefaults[d].source, kHpDefaults[d].source, kCopDefaults[d].source};
+        for (int m = 0; m < 3; ++m) snprintf(g_presetSource[m][d], sizeof g_presetSource[m][d], "ini [Difficulty.%s.%s]", kModeSec[m], dn);
+        r.source = g_presetSource[0][d]; h.source = g_presetSource[1][d]; c.source = g_presetSource[2][d];
+        (void)defs;
+    }
+    Log("difficulty presets: read from the ini (%d values differ from the built-in defaults, %d ignored)", changed, bad);
+}
 
 // ---- the current event record: [[root+0x13478]+0x28] + [root+0x1347C] (as SetupChallengeWeaponAvailability reads it)
 static const uint32_t kOffChallengeRes = 0x13478, kOffChallengeOff = 0x1347C, kHashEvent = 0x73226C8B;
@@ -278,6 +461,7 @@ static void ApplyEventSettings(const char* where) {
         uint32_t b[5] = {p.race, p.profile, p.shortcuts, p.cops, 0};
         memcpy(bal, b, sizeof b);
         src = p.source;
+
     } else {
         const RacePreset& p = kRacePresets[df];
         uint32_t b[5] = {p.race, p.profile, p.shortcuts, p.cops, 0};
@@ -289,6 +473,8 @@ static void ApplyEventSettings(const char* where) {
     for (int i = 0; i < 5; ++i) { was[i] = *(uint32_t*)(d + fo[i]); *(uint32_t*)(d + fo[i]) = bal[i]; }
     Log("difficulty %s (%s): balancing %u / profile %u / shortcuts %u / cops %u / hp cops %u (event had %u / %u / %u / %u / %u)",
         kDifficultyNames[df], src, bal[0], bal[1], bal[2], bal[3], bal[4], was[0], was[1], was[2], was[3], was[4]);
+    g_balPendingDiff = df;  // 16.8: the ini's balancing values go into these records once they are loaded
+    g_balPendingMode = (LONG)m;
     // cop Hot Pursuit medals: busts needed = racers / racers-1 / racers-2 (at least 1)
     if (m == kCopHotPursuit) {
         uint32_t ap = *(uint32_t*)(d + kFMedals), cnt = *(uint32_t*)(d + kFMedals + 4);
@@ -321,6 +507,7 @@ static int __cdecl Hook_RequestChallengeMode(lua_State* L) {
     }
     return g_origRequestChallengeMode(L);
 }
+
 
 // GetChallengeParam(name): player toughness and cop respawn from the difficulty preset
 static int __cdecl Hook_GetChallengeParam(lua_State* L) {
@@ -525,17 +712,7 @@ static bool WriteCharges(uint32_t set, const int* charges, int level) {
 // (Recharge 0, UseDelay spike / roadblock 20 s, heli 30, EMP 15), so cops fired a weapon every 20 s and ran out early.
 // Weapon data: +0 Count, +4 Recharge (f32 s), +8 UseDelay (f32 s), +0xC recharge flag (byte). Per difficulty
 // {Recharge, UseDelay} for weapons 4-7 (spike, EMP, roadblock, heli) of the AI set only; 0 charges -> no recharge.
-static const float kCopWeaponTiming[3][4][2] = {
-    {{45, 90}, {45, 90}, {120, 90}, {60, 180}},  // Easy
-    {{30, 60}, {30, 60}, {60, 60}, {30, 120}},   // Medium
-    {{20, 30}, {20, 40}, {45, 30}, {20, 60}},    // Hard
-};
-// 14 (port of the Remastered helper v48): the same for the AI racers' weapons 0-3 (spike, EMP, jammer, turbo).
-static const float kRacerWeaponTiming[3][4][2] = {
-    {{45, 90}, {40, 90}, {60, 90}, {90, 90}},  // Easy
-    {{30, 45}, {25, 45}, {40, 45}, {60, 60}},  // Medium
-    {{20, 25}, {15, 30}, {30, 30}, {45, 45}},  // Hard
-};
+// (16.7) the timing tables kCopWeaponTiming / kRacerWeaponTiming are filled by LoadDifficultyTables (ini).
 // Weapons first..first+3 of the AI set: Recharge / UseDelay from t, flag 1; 0 charges -> no recharge.
 static bool WriteTiming(uint32_t set, const int* charges, int first, const float (*t)[2]) {
     uint32_t data = *(uint32_t*)(set + 8);

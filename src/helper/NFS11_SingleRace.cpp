@@ -1,5 +1,29 @@
 // NFS11_SingleRace.asi - Single Race helper for the original Need for Speed Hot Pursuit (2010), NFS11.exe 1.0.5.0.
 // v10 (2026-11-26): names of the 23 Remastered-only routes (RouteNames.h, event set v3) set into empty strings.
+// v16.8 (2026-11-29): the presets' BALANCINGDATA records appear in the ini as their values (Racers.* / Shortcuts.* /
+//   Cops.* per AI car) instead of record ids; written into the loaded records when IsRaceBalancingManagerReady first
+//   returns true in a Single Race event (balancing.inc), restored for other events.
+// v16.7 (2026-11-29): every difficulty value is configurable in the ini ([Difficulty.Race|HotPursuit|CopHotPursuit|
+//   Weapons.<Easy|Medium|Hard>], written with the defaults on first start, read at every launch; unknown balancing ids
+//   are ignored).
+// v16.6 (2026-11-29): in Single Race racer Hot Pursuit, wrecked cops respawn ahead of the player and reset cops are
+//   placed relative to the player, not the race leader (cops_fix.inc; ini [HotPursuit] CopsNearPlayer=0 = the game's
+//   way); Hard uses Medium's AI racers; the 16.4 Hard record switch and the 16.5 nitrous hook are removed.
+// v16.5 (2026-11-29): AI racers lose the unlimited nitrous of racer Hot Pursuit (SetInfiniteNitrous hook; ini
+//   [HotPursuit] AIRacerInfiniteNitrous=1 keeps it); the cop-target pin experiment is off by default (it had no effect).
+// v16.4 (2026-11-29): Hard Hot Pursuit racers use record 2300200 (BALANCINGDATA v2, milder leader) when installed;
+//   experiment: the cops' AI target candidates (+0x43C / +0x448 of the AI record) pinned to the player.
+// v16.3 (2026-11-29): raw cop state dump (NFS11_SingleRace_cops.bin, 1 record per cop per second) to find the cops'
+//   target choice offline.
+// v16.2 (2026-11-29): the cop tracker hooks the vehicle teleport 0x598770 at its entry instead of one call site: every
+//   teleport in the race is logged with its caller (and the wrapper 0x599580's caller), the car's speed before it, and
+//   where it lands relative to the player and the leader.
+// v16.1 (2026-11-29): cop tracker also hooks the game's cop placement (respawn starts 0x57A800 from the pair loop, the
+//   placement teleport at 0x57AC21): where each cop is put and relative to whom; lost pursuit debounced, nothing logged
+//   before the race starts.
+// v16 (2026-11-29): cop tracker log (cops_log.inc) for GitHub issue #1: in racer Hot Pursuit the cops' distance to the
+//   player / leader, route gap, speed, wrecked and pursuit state every 10 s, plus wreck / despawn / teleport / pursuit
+//   lost events at once. Read only; ini [Log] CopTracker=0 turns it off.
 // v15 (2026-11-29): AI racers get weapons (port of the Remastered v50 / v51): per-car role sets 2300102-2300104
 //   (WEAPONS.BNDL v2) written into the racers' OpponentData +0xC at launch, each with its role's weapons.
 // v14 (2026-11-29): AI racer weapon timing per difficulty (port of the Remastered v48), as v12 did for the cops.
@@ -58,9 +82,12 @@
 #include <cstring>
 #include <cstdlib>
 #include <string>
+#include <cmath>
+#include <vector>
+#include <algorithm>
 
 static const DWORD kExpectedTimestamp = 0x4DC1385A;
-static const char* kVersion = "helper 15";
+static const char* kVersion = "helper 16.8";
 #include "VehicleTable.h"
 #include "PaintTable.h"
 
@@ -94,6 +121,7 @@ static const NativeReg kGetChallengeParam = {"GetChallengeParam", 0x544FE0, 0x54
 static const NativeReg kGetOpponentToughness = {"GetOpponentToughness", 0x548FC0, 0x54B4C5};
 static const NativeReg kSetTimeOfDay = {"SetTimeOfDay", 0x53CD50, 0x54BD60};
 static const NativeReg kWeaponsForCompetitor = {"SetupWeaponAvailabilityForCompetitor", 0x543320, 0x54A2D1};
+static const NativeReg kIsBalReady = {"IsRaceBalancingManagerReady", 0x539C10, 0x54B7CC};
 static lua_CFunction const g_GetSelectedVehicleId = (lua_CFunction)0x53A9F0;   // called directly (not hooked)
 
 // ---- log / ini
@@ -389,6 +417,11 @@ static lua_CFunction g_origStopTraffic, g_origGetOpponentVehicleId, g_origGetOpp
 static void PickOpponentsAtStart(lua_State* L);
 static bool g_prePicked;
 
+// 16.6: cops respawn / reset relative to the player in Single Race racer Hot Pursuit (cops_fix.inc); set per event.
+extern "C" volatile int g_copsNearPlayer;
+volatile int g_copsNearPlayer;
+
+static void RestoreBalancing();
 static int __cdecl Hook_StopTraffic(lua_State* L) {
     ++E.number;
     E.slotCount = 0;
@@ -403,6 +436,10 @@ static int __cdecl Hook_StopTraffic(lua_State* L) {
             S.avoidDuplicates, S.racerColours);
     }
     g_prePicked = false;
+    if (!E.singleRace) RestoreBalancing();  // 16.8: career / other events get the records' own values back
+    g_copsNearPlayer = E.singleRace && m == kHotPursuit && GetPrivateProfileIntA("HotPursuit", "CopsNearPlayer", 1, g_ini);
+    if (E.singleRace && m == kHotPursuit)
+        Log("cops: respawn / reset relative to the %s", g_copsNearPlayer ? "PLAYER ([HotPursuit] CopsNearPlayer=1)" : "race leader (game default; CopsNearPlayer=0)");
     if (E.singleRace) {
         ApplyEventSettings("StopTraffic");
         PickOpponentsAtStart(L);
@@ -596,6 +633,8 @@ static bool InstallIntroHook() {
 #include "crash.inc"
 #include "opponents.inc"
 #include "pool.inc"
+#include "cops_log.inc"
+#include "cops_fix.inc"
 
 // ---- keys
 static DWORD WINAPI KeyThread(LPVOID) {
@@ -678,11 +717,12 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
             {&kGetOpponentToughness, &Hook_GetOpponentToughness, &g_origGetOpponentToughness},
             {&kSetTimeOfDay, &Hook_SetTimeOfDay, &g_origSetTimeOfDay},
             {&kWeaponsForCompetitor, &Hook_WeaponsForCompetitor, &g_origWeaponsForCompetitor},
+            {&kIsBalReady, &Hook_IsBalReady, &g_origIsBalReady},
         };
         int ok = 0;
         for (auto& h : hs) ok += PatchSiteChained(*h.r, (uint32_t)h.hook, h.orig);
-        Log("event settings hooked (%d of 5: RequestChallengeMode, GetChallengeParam, GetOpponentToughness, SetTimeOfDay, "
-            "SetupWeaponAvailabilityForCompetitor)", ok);
+        Log("event settings hooked (%d of 6: RequestChallengeMode, GetChallengeParam, GetOpponentToughness, SetTimeOfDay, "
+            "SetupWeaponAvailabilityForCompetitor, IsRaceBalancingManagerReady)", ok);
         LoadEventSettings();
     }
     if (InstallIntroHook()) Log("start positions hooked (intro setup %08X via %08X)", kIntroSetup, kIntroSetupCall);
@@ -691,6 +731,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     LoadSettings();
     Log("mode: %s (ini)", kModeName[ReadMode()]);
     CreateThread(nullptr, 0, KeyThread, nullptr, 0, nullptr);
+    cops::Start();
+    InstallCopFix();
     InstallMenu();
     StartMenuLabel();
     if (InstallTagPatch()) Log("intro tags hooked (tag string load %08X)", kTagLoad);
