@@ -1,5 +1,13 @@
 // NFS11_SingleRace.asi - Single Race helper for the original Need for Speed Hot Pursuit (2010), NFS11.exe 1.0.5.0.
 // v10 (2026-11-26): names of the 23 Remastered-only routes (RouteNames.h, event set v3) set into empty strings.
+// v16.11 (2026-12-10): stuck-cop watchdog (safe_respawn.inc): cops moved by the off-screen simulation that end up
+//   stuck in a wall near the player are re-placed on a clear spot; jumps without a teleport are logged with their spot.
+// v16.10 (2026-12-10): the weapon sets are written again at every Single Race launch (g_weaponsWrittenFor is reset
+//   there); before, a second launch of the same event kept the first launch's weapons (Custom ignored after Classic).
+// v16.9 (2026-12-10): in Single Race racer Hot Pursuit a wrecked cop's respawn spot is checked against the map
+//   collision (walls, rails, edges, water); a bad spot is shifted up to 3 m sideways or refused until the game offers a
+//   clear one (safe_respawn.inc + world.cpp; [HotPursuit] SafeCopRespawn=0 turns it off, SafeCopRespawnMaxWait =
+//   seconds before the cop is placed anyway).
 // v16.8 (2026-11-29): the presets' BALANCINGDATA records appear in the ini as their values (Racers.* / Shortcuts.* /
 //   Cops.* per AI car) instead of record ids; written into the loaded records when IsRaceBalancingManagerReady first
 //   returns true in a Single Race event (balancing.inc), restored for other events.
@@ -87,7 +95,7 @@
 #include <algorithm>
 
 static const DWORD kExpectedTimestamp = 0x4DC1385A;
-static const char* kVersion = "helper 16.8";
+static const char* kVersion = "helper 16.11";
 #include "VehicleTable.h"
 #include "PaintTable.h"
 
@@ -250,6 +258,7 @@ static bool GetLinkValue(const std::string& link, const char* key, std::string& 
 static lua_CFunction g_origSendCommandLink;
 static volatile LONG g_srMode = -1;   // mode of the last launched event if it was a Single Race event, else -1
 static volatile LONG g_srEventId;          // the Single Race event launched last (0 = none)
+static volatile LONG g_weaponsWrittenFor;   // event the weapon sets were last written for (0 = write at the next start)
 static volatile LONG g_appliedEventId;     // the event the v5 settings were written into
 static void ApplyEventSettings(const char* where);
 static void SetIntroTags(bool singleRace);
@@ -274,6 +283,7 @@ static int __cdecl Hook_SendCommandLink(lua_State* L) {
                     InterlockedExchange(&g_srMode, m);
                     InterlockedExchange(&g_srEventId, (LONG)nid);
                     InterlockedExchange(&g_appliedEventId, 0);
+                    InterlockedExchange(&g_weaponsWrittenFor, 0);
                     ApplyEventSettings("launch");
                     SetIntroTags(true);
                 } else {
@@ -422,6 +432,7 @@ extern "C" volatile int g_copsNearPlayer;
 volatile int g_copsNearPlayer;
 
 static void RestoreBalancing();
+static void SafeRespawnEventStart(bool hpSingleRace);
 static int __cdecl Hook_StopTraffic(lua_State* L) {
     ++E.number;
     E.slotCount = 0;
@@ -440,6 +451,7 @@ static int __cdecl Hook_StopTraffic(lua_State* L) {
     g_copsNearPlayer = E.singleRace && m == kHotPursuit && GetPrivateProfileIntA("HotPursuit", "CopsNearPlayer", 1, g_ini);
     if (E.singleRace && m == kHotPursuit)
         Log("cops: respawn / reset relative to the %s", g_copsNearPlayer ? "PLAYER ([HotPursuit] CopsNearPlayer=1)" : "race leader (game default; CopsNearPlayer=0)");
+    SafeRespawnEventStart(E.singleRace && m == kHotPursuit);  // 16.9
     if (E.singleRace) {
         ApplyEventSettings("StopTraffic");
         PickOpponentsAtStart(L);
@@ -635,6 +647,7 @@ static bool InstallIntroHook() {
 #include "pool.inc"
 #include "cops_log.inc"
 #include "cops_fix.inc"
+#include "safe_respawn.inc"
 
 // ---- keys
 static DWORD WINAPI KeyThread(LPVOID) {
@@ -733,6 +746,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     CreateThread(nullptr, 0, KeyThread, nullptr, 0, nullptr);
     cops::Start();
     InstallCopFix();
+    InstallSafeRespawn();
+    InstallStuckWatchdog();
     InstallMenu();
     StartMenuLabel();
     if (InstallTagPatch()) Log("intro tags hooked (tag string load %08X)", kTagLoad);

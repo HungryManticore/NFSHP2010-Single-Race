@@ -43,6 +43,9 @@ static Settings ReadEventSettings() {
     EnsureKey("HotPursuit", "Racers", "3");
     EnsureKey("HotPursuit", "Cops", "4");
     EnsureKey("HotPursuit", "CopRespawnTime", "");
+    EnsureKey("HotPursuit", "SafeCopRespawn", "1");
+    EnsureKey("HotPursuit", "SafeCopRespawnMaxWait", "20");
+    EnsureKey("HotPursuit", "StuckCopWatchdog", "1");
     EnsureKey("Traffic", "Density", "");
     EnsureKey("CopHotPursuit", "Racers", "7");
     EnsureKey("Weapons", "Mode", "Classic");
@@ -728,7 +731,7 @@ static bool WriteTiming(uint32_t set, const int* charges, int first, const float
     return true;
 }
 
-static volatile LONG g_weaponsWrittenFor;
+// g_weaponsWrittenFor: declared in NFS11_SingleRace.cpp (reset at every Single Race launch)
 static int __cdecl Hook_WeaponsForCompetitor(lua_State* L) {
     LONG m = g_srMode, ev = g_srEventId;
     if (m == kHotPursuit || m == kCopHotPursuit) {

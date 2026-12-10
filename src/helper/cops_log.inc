@@ -402,7 +402,8 @@ static DWORD WINAPI Thread(LPVOID) {
                 if (a.posOk && b.posOk) {
                     float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z, j = sqrtf(dx * dx + dy * dy + dz * dz);
                     if (j > 60.f)
-                        Log("cops: %6.1f s  %s %d TELEPORTED %.0f m (now to player %.0f m, route gap %+.0f m)", ts, who, c, j, dp, gap);
+                        Log("cops: %6.1f s  %s %d TELEPORTED %.0f m to (%.1f, %.1f, %.1f) (now to player %.0f m, route gap %+.0f m)", ts,
+                            who, c, j, b.x, b.y, b.z, dp, gap);
                 }
                 if (b.cop) {  // lost = no targets for 1 s (single-sample blips are ignored)
                     lostFor[c] = b.ntargets ? 0 : lostFor[c] + 1;
