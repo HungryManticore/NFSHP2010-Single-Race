@@ -1,5 +1,15 @@
 // NFS11_SingleRace.asi - Single Race helper for the original Need for Speed Hot Pursuit (2010), NFS11.exe 1.0.5.0.
 // v10 (2026-11-26): names of the 23 Remastered-only routes (RouteNames.h, event set v3) set into empty strings.
+// v16.18 (2026-12-13): parked cops: only as many cops are parked as the route has spots (counted at launch from the
+//   race line known before the race); the others start behind the racers, in the intro, as usual.
+// v16.17 (2026-12-13): parked cops: a player still behind the start line at the first deploy poll (route distance
+//   -24 m) made the spots "unknown" and every parked cop started at its grid slot; now counted as 0 m. (16.14-16.16,
+//   the intro siren attempts, were reverted.)
+// v16.13 (2026-12-12): parked cops use only the route's own points, scripts\routes\route<n>_cops.csv (Cop Spawn Map
+//   1.4); the shared NFS11_FreeCam_points.csv and the career cop spawn points are no longer used. A point may be as
+//   close as 200 m after the start (the tool's rule; 16.12 also wanted 250 m ahead of the player).
+// v16.12 (2026-12-12): parked cops (parked_cops.inc; Race Settings "Parked cops", ini [HotPursuit] ParkedCops): up to N
+//   cops wait parked along the route at the user's points or the career cop spawn points, like career trigger cops.
 // v16.11 (2026-12-10): stuck-cop watchdog (safe_respawn.inc): cops moved by the off-screen simulation that end up
 //   stuck in a wall near the player are re-placed on a clear spot; jumps without a teleport are logged with their spot.
 // v16.10 (2026-12-10): the weapon sets are written again at every Single Race launch (g_weaponsWrittenFor is reset
@@ -95,7 +105,7 @@
 #include <algorithm>
 
 static const DWORD kExpectedTimestamp = 0x4DC1385A;
-static const char* kVersion = "helper 16.11";
+static const char* kVersion = "helper 16.18";
 #include "VehicleTable.h"
 #include "PaintTable.h"
 
@@ -433,6 +443,7 @@ volatile int g_copsNearPlayer;
 
 static void RestoreBalancing();
 static void SafeRespawnEventStart(bool hpSingleRace);
+static void DeployPollPatch(lua_State* L, bool fast);
 static int __cdecl Hook_StopTraffic(lua_State* L) {
     ++E.number;
     E.slotCount = 0;
@@ -452,6 +463,7 @@ static int __cdecl Hook_StopTraffic(lua_State* L) {
     if (E.singleRace && m == kHotPursuit)
         Log("cops: respawn / reset relative to the %s", g_copsNearPlayer ? "PLAYER ([HotPursuit] CopsNearPlayer=1)" : "race leader (game default; CopsNearPlayer=0)");
     SafeRespawnEventStart(E.singleRace && m == kHotPursuit);  // 16.9
+    DeployPollPatch(L, E.singleRace && m == kHotPursuit);     // 16.12
     if (E.singleRace) {
         ApplyEventSettings("StopTraffic");
         PickOpponentsAtStart(L);
@@ -648,6 +660,7 @@ static bool InstallIntroHook() {
 #include "cops_log.inc"
 #include "cops_fix.inc"
 #include "safe_respawn.inc"
+#include "parked_cops.inc"
 
 // ---- keys
 static DWORD WINAPI KeyThread(LPVOID) {
@@ -748,6 +761,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     InstallCopFix();
     InstallSafeRespawn();
     InstallStuckWatchdog();
+    InstallParkedCops();
     InstallMenu();
     StartMenuLabel();
     if (InstallTagPatch()) Log("intro tags hooked (tag string load %08X)", kTagLoad);

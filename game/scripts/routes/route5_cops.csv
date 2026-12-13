@@ -1,0 +1,5 @@
+# Cop Spawn Map: parked cop spawn points of Single Race route 5 (MIDNIGHT RUN): id,x,y,z,dirX,dirY,dirZ (world coordinates, dir = horizontal unit vector)
+1,1111.87,139.56,-2395.55,0.9988,0.0000,0.0480
+2,1465.47,169.50,-2928.15,-0.7576,0.0000,-0.6528
+3,3068.88,220.46,-4000.06,0.9320,0.0000,-0.3624
+4,3623.06,218.31,-5089.28,-0.2250,0.0000,-0.9744

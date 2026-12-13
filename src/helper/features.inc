@@ -18,11 +18,13 @@ static const int kDefaultCharges[kWeaponCount] = {2, 2, 1, 1, 2, 2, 2, 1};
 struct Settings {
     int difficulty, time, weather, timeProgression;
     int raceRacers, hpRacers, hpCops, copRacers;
+    int hpParked;    // 16.12: [HotPursuit] ParkedCops (0..cops)
     int weaponsMode, charges[kWeaponCount], weaponLevel;
     int copRespawn;  // -1 = the difficulty's own
     int trafficPct;  // ini [Traffic] Density, percent; -1 = the event's own
 };
 static Settings g_set;
+static void ParkedCopsAtLaunch(uint8_t* copList, int cops, int racers, int parked);  // parked_cops.inc (16.12)
 
 static int NameIndexA(const std::string& s, const char* const* names, int n, int def) {
     for (int i = 0; i < n; ++i)
@@ -46,6 +48,8 @@ static Settings ReadEventSettings() {
     EnsureKey("HotPursuit", "SafeCopRespawn", "1");
     EnsureKey("HotPursuit", "SafeCopRespawnMaxWait", "20");
     EnsureKey("HotPursuit", "StuckCopWatchdog", "1");
+    EnsureKey("HotPursuit", "ParkedCops", "0");
+    EnsureKey("HotPursuit", "CopRespawnPosition", "Behind");
     EnsureKey("Traffic", "Density", "");
     EnsureKey("CopHotPursuit", "Racers", "7");
     EnsureKey("Weapons", "Mode", "Classic");
@@ -61,6 +65,7 @@ static Settings ReadEventSettings() {
     s.hpRacers = Clamp(IniInt("HotPursuit", "Racers", 3), 1, 6);
     s.hpCops = Clamp(IniInt("HotPursuit", "Cops", 4), 1, 6);
     if (s.hpRacers + s.hpCops > 7) s.hpCops = 7 - s.hpRacers;
+    s.hpParked = Clamp(IniInt("HotPursuit", "ParkedCops", 0), 0, s.hpCops);
     s.copRacers = Clamp(IniInt("CopHotPursuit", "Racers", 7), 1, 7);
     s.weaponsMode = !_stricmp(IniString("Weapons", "Mode", "Classic").c_str(), "Custom") ? kWeaponsCustom : kWeaponsClassic;
     for (int w = 0; w < kWeaponCount; ++w) s.charges[w] = Clamp(IniInt("Weapons", kWeaponKeys[w], kDefaultCharges[w]), 0, kMaxCharges);
@@ -432,6 +437,7 @@ static void ApplyEventSettings(const char* where) {
     if (m == kHotPursuit) {
         *(uint32_t*)(d + kFCopCount) = (uint32_t)cops;
         *(uint32_t*)(d + kFCops + 4) = (uint32_t)cops;
+        ParkedCopsAtLaunch(d + kFCops, cops, racers, s.hpParked < cops ? s.hpParked : cops);  // 16.12
     }
     g_eventRacers = racers;
     g_eventCops = cops;
@@ -843,6 +849,7 @@ sr::Conditions SR_GetConditions() {
     c.raceRacers = s.raceRacers;
     c.hpRacers = s.hpRacers;
     c.hpCops = s.hpCops;
+    c.hpParked = s.hpParked;
     c.copRacers = s.copRacers;
     c.weaponsMode = s.weaponsMode;
     for (int w = 0; w < kWeaponCount; ++w) c.charges[w] = s.charges[w];
@@ -865,6 +872,7 @@ void SR_SetConditions(const sr::Conditions& c) {
     num("Race", "Racers", c.raceRacers);
     num("HotPursuit", "Racers", c.hpRacers);
     num("HotPursuit", "Cops", c.hpCops);
+    num("HotPursuit", "ParkedCops", c.hpParked < 0 ? 0 : c.hpParked > c.hpCops ? c.hpCops : c.hpParked);
     num("CopHotPursuit", "Racers", c.copRacers);
     put("Weapons", "Mode", c.weaponsMode == kWeaponsCustom ? "Custom" : "Classic");
     num("Weapons", "Level", c.weaponLevel);

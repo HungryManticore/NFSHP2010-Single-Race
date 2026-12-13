@@ -21,6 +21,7 @@ const int kTrafficLevelMax = 5, kTrafficPercentMax = 500;  // level n = n x 100 
 struct Conditions {
     int eventMode, time, weather, timeProgression, difficulty;
     int raceRacers, hpRacers, hpCops, copRacers;
+    int hpParked;  // parked cops (Hot Pursuit), 0..hpCops
     int weaponsMode, charges[kWeaponCount], weaponLevel;
     int traffic;     // -1 = event default, 0..kTrafficLevelMax
     int trafficPct;  // ini [Traffic] Density as read (-1 = empty)

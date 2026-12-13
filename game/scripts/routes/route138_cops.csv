@@ -1,0 +1,5 @@
+# Cop Spawn Map: parked cop spawn points of Single Race route 138 (ULTIMATELY OPEN): id,x,y,z,dirX,dirY,dirZ (world coordinates, dir = horizontal unit vector)
+1,29.40,126.33,-1220.49,-0.9877,0.0000,0.1564
+2,-146.60,134.36,-1886.49,0.9272,0.0000,-0.3746
+3,-270.48,126.24,-2640.89,-0.6852,0.0000,0.7284
+4,-558.61,99.55,-3215.94,-0.1559,0.0000,-0.9878
