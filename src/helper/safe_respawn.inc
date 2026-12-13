@@ -155,8 +155,26 @@ static bool WorldFor(float x0, float z0, float x1, float z1) {
     return true;
 }
 
+// 16.12: another competitor's car within 8 m of (x, z) (and 4 m in height) - in the 16.11 test two respawning cops
+// were placed on the same race line point 4 s apart, one on top of the other.
+static int g_occSelf = -1;  // the competitor being placed (not counted)
+static bool Occupied(float x, float y, float z, int& who) {
+    uint32_t R = cops::RdU(cops::kRootPtr);
+    if (!R) return false;
+    for (int c = 0; c < 8; ++c) {
+        if (c == g_occSelf) continue;
+        cops::Comp k;
+        if (!cops::ReadComp(R, c, k) || !k.posOk || !k.active || k.wrecked) continue;
+        float dx = k.x - x, dz = k.z - z;
+        if (dx * dx + dz * dz < 8.f * 8.f && std::fabs(k.y - y) < 4.f) { who = c; return true; }
+    }
+    return false;
+}
+
 // Checks the car at (x, y, z) facing (dx, dz). gy = the ground height used.
 static bool SpotClear(float x, float y, float z, float dx, float dz, float& gy, char* why, size_t whyN, float minClear = 0.3f) {
+    int who;
+    if (g_occSelf >= 0 && Occupied(x, y, z, who)) { snprintf(why, whyN, "another car there (competitor %d)", who); return false; }
     mt::CheckParams p;
     p.warnClear = 0.3f;
     mt::Check c = mt::checkSpot(*g_world, {x, y, z, dx, dz}, p);
@@ -171,6 +189,12 @@ static bool SpotClear(float x, float y, float z, float dx, float dz, float& gy, 
 }
 
 }  // namespace saferesp
+
+namespace parked {
+static float RaceDistance(uint32_t R);
+static bool RouteAt(float s, float rd, float p[3], float t[2]);
+}
+static bool g_respawnBehind = true;  // [HotPursuit] CopRespawnPosition=Behind|Ahead (16.12)
 
 typedef int(__fastcall* TeleportFn)(void* self, void* edx, int comp, float* pos, float* dir, float f, int a, int b);
 
@@ -193,6 +217,43 @@ static int __fastcall SafeRespawnPlace(void* self, void* edx, int comp, float* p
         DWORD now = GetTickCount();
         if (w.first && now - w.first < g_srMaxWaitMs && now - w.last < 250) return 0;
         w.last = now;
+    }
+    g_occSelf = comp;
+    struct OccReset { ~OccReset() { g_occSelf = -1; } } occReset;
+    // 16.12: [HotPursuit] CopRespawnPosition=Behind (default): the cop comes back on the race line 150-350 m BEHIND the
+    // player, facing the race, instead of 250 m ahead of him (a cop ahead turns round and drives at the player head-on).
+    // The race line is the learned / estimated one (parked_cops.inc); without it, or without a clear spot there, the
+    // game's own spot ahead is used.
+    if (g_respawnBehind) {
+        uint32_t R = cops::RdU(cops::kRootPtr);
+        int player = R ? (int)cops::RdU(R + 0x5F04, 0xFFFFFFFF) : -1;
+        float rd = R ? parked::RaceDistance(R) : 0, dtf = -1;
+        if (rd > 0 && player >= 0 && player < 8 && cops::Rd(R + 0xE9CD0 + 4 * player, dtf) && dtf >= 0 && dtf < rd) {
+            float sp = rd - dtf;
+            static const float kBack[] = {200.f, 250.f, 150.f, 300.f, 350.f};
+            static const float kSide[] = {0.f, 0.75f, -0.75f, 1.5f, -1.5f, 2.25f, -2.25f, 3.f, -3.f};
+            char why[64];
+            for (float back : kBack) {
+                float q[3], t[2], gy;
+                if (sp - back < 30.f || !parked::RouteAt(sp - back, rd, q, t)) continue;
+                if (!WorldFor(q[0] - 40, q[2] - 40, q[0] + 40, q[2] + 40)) continue;
+                for (float sh : kSide) {
+                    float bx = q[0] + t[1] * sh, bz = q[2] - t[0] * sh;
+                    if (!SpotClear(bx, q[1], bz, t[0], t[1], gy, why, sizeof why)) continue;
+                    pos[0] = bx; pos[1] = gy + 0.5f; pos[2] = bz;
+                    dir[0] = t[0]; dir[1] = 0.f; dir[2] = t[1];
+                    CopWait& w = g_wait[comp];
+                    Log("cops: cop %d respawns %.0f m behind the player on the race line at (%.0f, %.0f, %.0f)%s", comp, back,
+                        pos[0], pos[1], pos[2], w.first ? " (after waiting)" : "");
+                    return place();
+                }
+            }
+            static DWORD lastLog;
+            if (GetTickCount() - lastLog > 5000) {
+                lastLog = GetTickCount();
+                Log("cops: cop %d: no clear spot 150-350 m behind the player on the known race line - the game's spot ahead is used", comp);
+            }
+        }
     }
     if (!WorldFor(x - 40, z - 40, x + 40, z + 40)) {
         Log("cops: cop %d respawn at (%.0f, %.0f, %.0f): no collision data there - placed unchecked", comp, x, y, z);
@@ -248,6 +309,11 @@ static void SafeRespawnEventStart(bool hpSingleRace) {
     g_srMaxWaitMs = (DWORD)(wait < 0 ? 0 : wait > 600 ? 600 : wait) * 1000;
     if (g_safeRespawn) saferesp::BuildIndex();
     saferesp::g_watchdog = GetPrivateProfileIntA("HotPursuit", "StuckCopWatchdog", 1, g_ini) != 0;
+    {
+        char v[32];
+        GetPrivateProfileStringA("HotPursuit", "CopRespawnPosition", "Behind", v, sizeof v, g_ini);
+        g_respawnBehind = _stricmp(v, "Ahead") != 0;
+    }
     if (hpSingleRace)
         Log("cops: safe respawn %s", !g_safeRespawn ? "off ([HotPursuit] SafeCopRespawn=0)"
                                       : saferesp::g_indexOk ? ("on (spots checked against the collision; wait up to " +
@@ -255,6 +321,9 @@ static void SafeRespawnEventStart(bool hpSingleRace) {
                                                             : "on, but no collision data - spots are not checked");
     if (hpSingleRace && g_safeRespawn)
         Log("cops: stuck-cop watchdog %s", saferesp::g_watchdog ? "on ([HotPursuit] StuckCopWatchdog=0 turns it off)" : "off ([HotPursuit] StuckCopWatchdog=0)");
+    if (hpSingleRace && g_safeRespawn)
+        Log("cops: wrecked cops come back %s", g_respawnBehind ? "BEHIND the player on the race line ([HotPursuit] CopRespawnPosition=Behind)"
+                                                                : "ahead of the player (the game's spot; [HotPursuit] CopRespawnPosition=Ahead)");
 }
 
 static void InstallSafeRespawn() {
@@ -413,8 +482,12 @@ static void Watchdog(void* obj) {
             if (a == 0.f && s == 0.f) continue;
             float x = c.x + hx * a + hz * s, z = c.z + hz * a - hx * s, g2;
             if (!SpotClear(x, c.y, z, hx, hz, g2, why2, sizeof why2)) continue;
-            alignas(16) float pos[4] = {x, g2 + 0.5f, z, 1.f};
-            alignas(16) float dir[4] = {hx, 0.f, hz, 0.f};
+            // 16-byte aligned by hand (the game's stack is only 4-byte aligned, so alignas on locals isn't kept)
+            uint8_t vb[48];
+            float* pos = (float*)(((uintptr_t)vb + 15) & ~(uintptr_t)15);
+            float* dir = pos + 4;
+            pos[0] = x; pos[1] = g2 + 0.5f; pos[2] = z; pos[3] = 1.f;
+            dir[0] = hx; dir[1] = 0.f; dir[2] = hz; dir[3] = 0.f;
             Log("cops: %6.1f s  cop %d STUCK for %.1f s at (%.1f, %.1f, %.1f), %.0f m from the player: %s - re-placed %.1f m along "
                 "the road, %.1f m sideways, at (%.1f, %.1f, %.1f)", cops::Secs(), comp, (now - w.stillSince) / 1000.f, c.x, c.y, c.z,
                 dp, why, a, s, pos[0], pos[1], pos[2]);

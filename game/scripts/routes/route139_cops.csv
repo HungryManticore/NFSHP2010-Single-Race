@@ -1,0 +1,6 @@
+# Cop Spawn Map: parked cop spawn points of Single Race route 139 (TRAIL OF DESTRUCTION): id,x,y,z,dirX,dirY,dirZ (world coordinates, dir = horizontal unit vector)
+1,2131.44,114.65,-781.11,0.7314,0.0000,0.6820
+2,2895.18,114.40,-1025.31,0.8549,0.0000,0.5188
+3,5345.51,109.80,-1183.45,0.9255,0.0000,0.3786
+4,6047.75,86.64,-1180.24,-0.0785,0.0000,0.9969
+5,7586.80,57.13,-385.41,0.3214,0.0000,-0.9469

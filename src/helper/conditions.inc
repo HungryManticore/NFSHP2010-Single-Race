@@ -110,7 +110,7 @@ static void RefreshPickerSettings(bool force) {
     t += kDiff[s.difficulty];
     char b[160];
     if (g_pickerMode == kRace) snprintf(b, sizeof b, "\nOPPONENTS: %d", s.raceRacers);
-    else if (g_pickerMode == kHotPursuit) snprintf(b, sizeof b, "\nRACERS: %d   COPS: %d", s.hpRacers, s.hpCops);
+    else if (g_pickerMode == kHotPursuit) snprintf(b, sizeof b, s.hpParked > 0 ? "\nRACERS: %d   COPS: %d (%d PARKED)" : "\nRACERS: %d   COPS: %d", s.hpRacers, s.hpCops, s.hpParked);
     else snprintf(b, sizeof b, "\nRACERS: %d", s.copRacers);
     t += b;
     if (g_pickerMode != kRace) {

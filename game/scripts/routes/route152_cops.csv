@@ -1,0 +1,4 @@
+# Cop Spawn Map: parked cop spawn points of Single Race route 152 (SIDEWINDER): id,x,y,z,dirX,dirY,dirZ (world coordinates, dir = horizontal unit vector)
+1,6027.88,85.50,-1152.41,0.9469,0.0000,0.3217
+2,7590.89,57.18,-396.64,0.3706,0.0000,-0.9288
+3,8290.36,87.92,-1903.01,0.3706,0.0000,0.9288

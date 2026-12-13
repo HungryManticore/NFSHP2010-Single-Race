@@ -1,0 +1,5 @@
+# Cop Spawn Map: parked cop spawn points of Single Race route 141 (ONE OF FIVE): id,x,y,z,dirX,dirY,dirZ (world coordinates, dir = horizontal unit vector)
+1,333.72,120.68,-437.55,-1.0000,0.0000,0.0000
+2,-283.16,129.39,1263.20,-0.6978,0.0000,0.7163
+3,-2327.92,134.18,1869.21,-0.9692,0.0000,-0.2462
+4,-2435.34,133.33,2634.03,-0.7343,0.0000,-0.6788

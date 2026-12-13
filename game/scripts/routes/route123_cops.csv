@@ -1,0 +1,6 @@
+# Cop Spawn Map: parked cop spawn points of Single Race route 123 (MORE HASTE; LESS SPEED): id,x,y,z,dirX,dirY,dirZ (world coordinates, dir = horizontal unit vector)
+1,1112.86,139.57,-2395.01,1.0000,0.0000,0.0000
+2,1462.24,169.50,-2931.46,-0.7343,0.0000,-0.6788
+3,3065.71,220.48,-3998.71,0.9205,0.0000,-0.3907
+4,3908.21,221.78,-4015.42,0.6494,0.0000,-0.7604
+5,4711.55,263.21,-5224.15,-0.4190,0.0000,-0.9080
