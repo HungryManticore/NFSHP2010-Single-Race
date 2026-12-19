@@ -128,8 +128,9 @@ static const HpPreset kHpDefaults[kDifficultyCount] = {
     {"career Hot Pursuit 572362 Escape Lane (class 2)", 674399, 688501, 688502, 688454, 2.25f, 60.f, 0.17f, {0.25f, 0.25f, 0.35f, 0.35f, 0.25f, 0.25f}},
     {"career Hot Pursuit 572392 Hotting Up (class 3)", 674844, 688556, 688557, 688470, 2.75f, 60.f, 0.17f, {0.28f, 0.28f, 0.35f, 0.45f, 0.28f, 0.28f}},
     // 16.6: Hard's AI racers are Medium's (572392's racer balancing / profile / shortcuts): with 572398's the leader
-    // never gave back a gap (claude/hp2010-hard-leader-escape.md). Cops, toughness and respawn stay Hard's.
-    {"career Hot Pursuit 572398 Calm before the Storm (class 5) cops, 572392 Hotting Up (class 3) racers", 674844, 688556, 688557, 688472, 3.0f, 90.f, 0.17f, {0.33f, 0.33f, 0.33f, 0.33f, 0.33f, 0.33f}},
+    // never gave back a gap (claude/hp2010-hard-leader-escape.md). Cops and toughness stay Hard's.
+    // 16.21: respawn 90 -> 45 s (with two cops wrecked at once Hard had fewer cops than Medium for 90 s).
+    {"career Hot Pursuit 572398 Calm before the Storm (class 5) cops, 572392 Hotting Up (class 3) racers", 674844, 688556, 688557, 688472, 3.0f, 45.f, 0.17f, {0.33f, 0.33f, 0.33f, 0.33f, 0.33f, 0.33f}},
 };
 struct CopPreset { const char* source; uint32_t shortcuts, hpCops; float playerCopScale, racerTough[7]; };
 static const CopPreset kCopDefaults[kDifficultyCount] = {
@@ -216,7 +217,22 @@ static const char* kDifficultyIniHelp =
 
 #include "balancing.inc"
 
+// 16.21: Hot Pursuit Hard's CopRespawnTime default went from 90 to 45 s. An ini that still has 90 there (the old
+// default) is set to 45, once: [Updates] HardCopRespawn45=1 marks it done, so a 90 put back by hand stays.
+static void MigrateHardCopRespawn() {
+    if (GetPrivateProfileIntA("Updates", "HardCopRespawn45", 0, g_ini)) return;
+    std::string v = IniString("Difficulty.HotPursuit.Hard", "CopRespawnTime", "");
+    size_t a = v.find_first_not_of(" \t"), b = v.find_last_not_of(" \t");
+    if (a != std::string::npos) v = v.substr(a, b - a + 1);
+    if (v == "90" || v == "90.0" || v == "90.") {
+        WritePrivateProfileStringA("Difficulty.HotPursuit.Hard", "CopRespawnTime", "45", g_ini);
+        Log("ini: [Difficulty.HotPursuit.Hard] CopRespawnTime 90 (the old default) -> 45");
+    }
+    WritePrivateProfileStringA("Updates", "HardCopRespawn45", "1", g_ini);
+}
+
 static void LoadDifficultyTables() {
+    MigrateHardCopRespawn();  // 16.21
     memcpy(kRacePresets, kRaceDefaults, sizeof kRacePresets);
     memcpy(kHpPresets, kHpDefaults, sizeof kHpPresets);
     memcpy(kCopPresets, kCopDefaults, sizeof kCopPresets);

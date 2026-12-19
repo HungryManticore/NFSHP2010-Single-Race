@@ -367,6 +367,11 @@ struct Watch {
     bool have;
     int fixes;
     bool gaveUpLogged;
+    // 16.21 ping-pong fix: where the last jump of over 60 m came from, the other spot of the pair, how many jumps in a
+    // row went back to the spot before
+    float jfx, jfz, jtx, jtz;
+    DWORD jt;
+    int pp;
 };
 static Watch g_watch[8];
 static float g_plx, g_ply, g_plz, g_phx = 0, g_phz = 1;  // player position sample / heading (unit, xz)
@@ -394,6 +399,53 @@ static void Heading(float x, float y, float z, float& hx, float& hz) {
         float L = std::sqrt(dx * dx + dz * dz);
         if (L > 1e-4f) { hx = dx / L; hz = dz / L; }
     }
+}
+
+// 16.21: the game sometimes moves a far cop back and forth between two spots hundreds of metres apart, twice a second,
+// for 5-15 s (16.20 log, route 27: cop 5 for 11 s and cop 7 for 5 s, 500-1100 m from the player). Every jump restarted
+// the stuck timer, so the watchdog only freed the cop once the jumping stopped. After three jumps in a row that go back
+// to the spot before (each within 2.5 s), the cop is re-placed 150-350 m behind the player on the race line, as a wreck
+// respawn is (CopRespawnPosition=Behind). Counts towards the 10 fixes per cop and event; 10 s cooldown.
+static void PingPongFix(Watch& w, uint32_t R, int comp, int player, const cops::Comp& c, float dp, DWORD now) {
+    float rd = parked::RaceDistance(R), dtf = -1;
+    if (rd > 0 && cops::Rd(R + 0xE9CD0 + 4 * player, dtf) && dtf >= 0 && dtf < rd) {
+        float sp = rd - dtf;
+        static const float kBack[] = {200.f, 250.f, 150.f, 300.f, 350.f};
+        static const float kSide[] = {0.f, 0.75f, -0.75f, 1.5f, -1.5f, 2.25f, -2.25f, 3.f, -3.f};
+        char why[64];
+        g_occSelf = comp;
+        struct OccReset { ~OccReset() { g_occSelf = -1; } } occReset;
+        for (float back : kBack) {
+            float q[3], t[2], gy;
+            if (sp - back < 30.f || !parked::RouteAt(sp - back, rd, q, t)) continue;
+            if (!WorldFor(q[0] - 40, q[2] - 40, q[0] + 40, q[2] + 40)) continue;
+            for (float sh : kSide) {
+                float bx = q[0] + t[1] * sh, bz = q[2] - t[0] * sh;
+                if (!SpotClear(bx, q[1], bz, t[0], t[1], gy, why, sizeof why)) continue;
+                // 16-byte aligned by hand (the game's stack is only 4-byte aligned)
+                uint8_t vb[48];
+                float* pos = (float*)(((uintptr_t)vb + 15) & ~(uintptr_t)15);
+                float* dir = pos + 4;
+                pos[0] = bx; pos[1] = gy + 0.5f; pos[2] = bz; pos[3] = 1.f;
+                dir[0] = t[0]; dir[1] = 0.f; dir[2] = t[1]; dir[3] = 0.f;
+                Log("cops: %6.1f s  cop %d PING-PONG: moved back and forth %d times between (%.0f, %.0f) and (%.0f, %.0f), "
+                    "%.0f m from the player - re-placed %.0f m behind the player on the race line at (%.0f, %.0f, %.0f)",
+                    cops::Secs(), comp, w.pp + 1, w.jtx, w.jtz, c.x, c.z, dp, back, pos[0], pos[1], pos[2]);
+                ((TeleportFn)0x598770)((void*)(R + 0x25C10), nullptr, comp, pos, dir, 0.f, 0, 0);
+                ++w.fixes;
+                w.pp = 0;
+                w.have = false;
+                w.cooldownUntil = now + 10000;
+                w.stillSince = now;
+                return;
+            }
+        }
+    }
+    Log("cops: %6.1f s  cop %d PING-PONG: moved back and forth %d times between (%.0f, %.0f) and (%.0f, %.0f), %.0f m from "
+        "the player - no clear spot 150-350 m behind the player on the race line, left where it is", cops::Secs(), comp,
+        w.pp + 1, w.jtx, w.jtz, c.x, c.z, dp);
+    w.pp = 0;
+    w.cooldownUntil = now + 5000;
 }
 
 static void Watchdog(void* obj) {
@@ -442,10 +494,24 @@ static void Watchdog(void* obj) {
     if (w.have) {
         float dx = c.x - w.x, dy = c.y - w.y, dz = c.z - w.z;
         jumped = std::sqrt(dx * dx + dy * dy + dz * dz) > 60.f;
+        if (jumped) {  // 16.21: back to the spot before the last jump?
+            float bx = c.x - w.jfx, bz = c.z - w.jfz;
+            bool backAgain = w.jt && now - w.jt < 2500 && bx * bx + bz * bz < 15.f * 15.f;
+            w.pp = backAgain ? w.pp + 1 : 0;
+            w.jtx = w.jfx; w.jtz = w.jfz;
+            w.jfx = w.x; w.jfz = w.z;
+            w.jt = now;
+        } else if (w.jt && now - w.jt > 2500) {
+            w.pp = 0;
+        }
     }
     w.x = c.x; w.y = c.y; w.z = c.z;
     w.have = true;
     if (!started) { w.stillSince = now; w.sx = c.x; w.sy = c.y; w.sz = c.z; return; }
+    if (jumped && w.pp >= 3 && (int)(now - w.cooldownUntil) >= 0 && w.fixes < 10) {
+        PingPongFix(w, R, comp, player, c, dp, now);
+        return;
+    }
     if (jumped && dp < 600.f && WorldFor(c.x - 50, c.z - 50, c.x + 50, c.z + 50)) {
         float hx, hz, gy;
         char why[64];

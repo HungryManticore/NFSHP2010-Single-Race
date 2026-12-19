@@ -1,5 +1,9 @@
 // NFS11_SingleRace.asi - Single Race helper for the original Need for Speed Hot Pursuit (2010), NFS11.exe 1.0.5.0.
 // v10 (2026-11-26): names of the 23 Remastered-only routes (RouteNames.h, event set v3) set into empty strings.
+// v16.21 (2026-12-19, port of NFSHPR helper 60; claude/single-race-cop-tuning.md): a) Hot Pursuit Hard CopRespawnTime
+//   default 90 -> 45 s; an ini still at 90 is set to 45 once ([Updates] HardCopRespawn45=1). b) Stuck-cop watchdog: a
+//   cop the game moves back and forth between two far spots (each jump restarted the stuck timer; 16.20 log, cops 5
+//   and 7 on route 27) is re-placed behind the player after three jumps back (PING-PONG in the log).
 // v16.20 (2026-12-19): rain everywhere (rain.inc, port of NFSHPR helper 59): with Weather Rain or Storm + Rain the rain
 //   falls on the whole map, not only in the game's own rain areas, and not under roofs (map collision above the
 //   camera). Weather Storm is now thunder without rain (isRain off); the new Storm + Rain (ini Storm+Rain) is the old
@@ -113,7 +117,7 @@
 #include <algorithm>
 
 static const DWORD kExpectedTimestamp = 0x4DC1385A;
-static const char* kVersion = "helper 16.20";
+static const char* kVersion = "helper 16.21";
 #include "VehicleTable.h"
 #include "PaintTable.h"
 
