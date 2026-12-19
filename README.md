@@ -8,7 +8,8 @@ Hot Pursuit (racer) has a "Parked cops" option in Race Settings: up to that many
 # Weather (helper 16.20+)
 Weather can be Dry, Wet, Rain, Storm or Storm + Rain. Storm is thunder and lightning on wet roads without rain; Storm + Rain adds the rain. With Rain or Storm + Rain, rain falls everywhere on the map, not only in the parts where the vanilla game has it, and stops under roofs and in tunnels. Set `RainEverywhere=0` under `[Conditions]` in `scripts\NFS11_SingleRace.ini` to keep only the game's own rain areas.
 
-# Cops (helper 16.21)
+# Cops (helper 16.21+)
+- The racer Hot Pursuit cops' defaults are tuned (16.22) so they close in and ram instead of pacing alongside you. An ini that still has the old cop values is updated once.
 - On Hard, wrecked cops come back after 45 s (it was 90 s, which left Hard with fewer cops than Medium after a couple of takedowns). An ini that still has the old 90 is updated once.
 - A cop that the game keeps moving back and forth between two far-off spots is put back on the race line behind you.
 

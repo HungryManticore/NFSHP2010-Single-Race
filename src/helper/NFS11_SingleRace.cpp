@@ -1,5 +1,8 @@
 // NFS11_SingleRace.asi - Single Race helper for the original Need for Speed Hot Pursuit (2010), NFS11.exe 1.0.5.0.
 // v10 (2026-11-26): names of the 23 Remastered-only routes (RouteNames.h, event set v3) set into empty strings.
+// v16.22 (2026-12-19, port of NFSHPR helper 61): racer Hot Pursuit cop defaults tuned from tester feedback (balancing.inc
+//   kTunedCops): Cops.AggressionDelay, Unknown_4efc142b, Unknown_ce85c0ee, Unknown_60f63364 per difficulty instead of
+//   the career records' values. Keys still at the old values are updated once ([Updates] CopTuning1622=1).
 // v16.21 (2026-12-19, port of NFSHPR helper 60; claude/single-race-cop-tuning.md): a) Hot Pursuit Hard CopRespawnTime
 //   default 90 -> 45 s; an ini still at 90 is set to 45 once ([Updates] HardCopRespawn45=1). b) Stuck-cop watchdog: a
 //   cop the game moves back and forth between two far spots (each jump restarted the stuck timer; 16.20 log, cops 5
@@ -117,7 +120,7 @@
 #include <algorithm>
 
 static const DWORD kExpectedTimestamp = 0x4DC1385A;
-static const char* kVersion = "helper 16.21";
+static const char* kVersion = "helper 16.22";
 #include "VehicleTable.h"
 #include "PaintTable.h"
 

@@ -233,6 +233,11 @@ static void MigrateHardCopRespawn() {
 
 static void LoadDifficultyTables() {
     MigrateHardCopRespawn();  // 16.21
+    {
+        uint32_t ids[kDifficultyCount];
+        for (int d = 0; d < kDifficultyCount; ++d) ids[d] = kHpDefaults[d].cops;
+        MigrateCopTuning(ids);  // 16.22
+    }
     memcpy(kRacePresets, kRaceDefaults, sizeof kRacePresets);
     memcpy(kHpPresets, kHpDefaults, sizeof kHpPresets);
     memcpy(kCopPresets, kCopDefaults, sizeof kCopPresets);
@@ -308,7 +313,7 @@ static void LoadDifficultyTables() {
         changed += LoadBalancingSection(sec, g_bal[1][d][kRoleRace], h.race, bad);
         changed += LoadBalancingSection(sec, g_bal[1][d][kRoleProfile], h.profile, bad);
         changed += LoadBalancingSection(sec, g_bal[1][d][kRoleShortcuts], h.shortcuts, bad);
-        changed += LoadBalancingSection(sec, g_bal[1][d][kRoleCops], h.cops, bad);
+        changed += LoadBalancingSection(sec, g_bal[1][d][kRoleCops], h.cops, bad, kTunedCops[d]);  // 16.22
         num("PlayerToughness", h.playerScale); num("CopRespawnTime", h.respawn); num("RacerToughness", h.racerTough);
         list("CopToughness", h.copTough, 6);
         snprintf(sec, sizeof sec, "Difficulty.CopHotPursuit.%s", dn);
