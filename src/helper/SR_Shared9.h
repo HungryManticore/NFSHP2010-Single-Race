@@ -8,7 +8,7 @@
 namespace sr {
 enum EventMode { kModeRace, kModeHotPursuit, kModeCopPursuit, kEventModeCount };
 enum TimeOfDay { kDawn, kMorning, kNoon, kAfternoon, kSunset, kNight, kTimeCount };
-enum Weather { kDry, kWet, kRain, kStorm, kWeatherCount };
+enum Weather { kDry, kWet, kRain, kStorm, kStormRain, kWeatherCount };
 enum WeaponsMode { kWeaponsClassic, kWeaponsCustom, kWeaponsModeCount };
 enum Difficulty { kEasy, kMedium, kHard, kDifficultyCount };
 enum Weapon { kRacerSpikeStrip, kRacerEMP, kJammer, kTurbo, kCopSpikeStrip, kCopEMP, kRoadBlock, kHelicopter, kWeaponCount };

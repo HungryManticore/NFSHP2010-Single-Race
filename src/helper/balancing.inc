@@ -40,8 +40,59 @@ static const BalRecDefault* FindBalDefault(uint32_t id) {
     return nullptr;
 }
 
-// ini: one section's balancing keys; returns values changed, counts bad ones
-static int LoadBalancingSection(const char* sec, BalValues& v, uint32_t id, int& bad) {
+// 16.22 (port of NFSHPR helper 61, claude/single-race-cop-tuning.md): racer Hot Pursuit cop defaults tuned from
+// tester feedback, in place of the career records' values: AggressionDelay (s), Unknown_4efc142b (aim / ramming
+// accuracy; near 0 is best), Unknown_ce85c0ee (how fast a cop may close in; low = a "dead zone" around the player),
+// Unknown_60f63364 (how soon cops start pressing and ramming; low = they pace alongside). Same values as NFSHPR, all
+// within the career records' ranges. UseShortcuts stays the record's.
+static const float kTunedCops[kDifficultyCount][4][7] = {
+    {{2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f},
+     {40, 40, 30, 30, 40, 40, 40},
+     {200, 200, 200, 200, 200, 200, 200},
+     {35, 35, 40, 40, 35, 35, 35}},
+    {{2, 2, 1.5f, 1.5f, 2, 2, 2},
+     {20, 20, 10, 10, 20, 20, 20},
+     {230, 230, 230, 250, 230, 230, 230},
+     {45, 45, 45, 55, 45, 45, 45}},
+    {{1.5f, 1.5f, 1.5f, 1.5f, 1.5f, 1.5f, 1.5f},
+     {10, 10, 0, 0, 10, 10, 10},
+     {250, 250, 270, 270, 270, 250, 250},
+     {50, 50, 55, 55, 50, 50, 50}},
+};
+
+// 16.22: the tuned cop defaults replace the record values in an ini, once ([Updates] CopTuning1622=1), but only keys
+// that still hold the old (record) values; a key the player changed stays.
+static void MigrateCopTuning(const uint32_t* copIds) {
+    if (GetPrivateProfileIntA("Updates", "CopTuning1622", 0, g_ini)) return;
+    int changed = 0;
+    const BalKindDesc& k = kBalKinds[kKCop];
+    for (int d = 0; d < kDifficultyCount; ++d) {
+        const BalRecDefault* r = FindBalDefault(copIds[d]);
+        if (!r || r->slots <= 0) continue;
+        char sec[64], key[80];
+        snprintf(sec, sizeof sec, "Difficulty.HotPursuit.%s", kDifficultyNames[d]);
+        for (int f = 0; f < 4; ++f) {
+            snprintf(key, sizeof key, "%s.%s", k.prefix, k.ent[f].name);
+            std::string s = IniString(sec, key, "\x01");
+            if (s == "\x01") continue;  // no key: it gets the new default anyway
+            float x[8];
+            if (ParseF(s, x[0])) { for (int i = 1; i < r->slots; ++i) x[i] = x[0]; }
+            else if (!ParseList(s, x, r->slots)) continue;
+            bool old = true;
+            for (int i = 0; i < r->slots && old; ++i) old = std::fabs(x[i] - r->entry[i][f]) < 0.001f;
+            if (!old) continue;
+            std::string nv = FmtList(kTunedCops[d][f], r->slots);
+            WritePrivateProfileStringA(sec, key, nv.c_str(), g_ini);
+            Log("ini: [%s] %s %s (the old default) -> %s", sec, key, s.c_str(), nv.c_str());
+            ++changed;
+        }
+    }
+    WritePrivateProfileStringA("Updates", "CopTuning1622", "1", g_ini);
+    Log("ini: tuned cop defaults (helper 16.22): %d key(s) updated", changed);
+}
+
+// ini: one section's balancing keys; returns values changed, counts bad ones. tuned: 16.22 cop defaults (4 fields)
+static int LoadBalancingSection(const char* sec, BalValues& v, uint32_t id, int& bad, const float (*tuned)[7] = nullptr) {
     v.used = false;
     if (!id) return 0;
     const BalRecDefault* d = FindBalDefault(id);
@@ -52,6 +103,9 @@ static int LoadBalancingSection(const char* sec, BalValues& v, uint32_t id, int&
     v.slots = d->slots;
     memcpy(v.top, d->top, sizeof v.top);
     memcpy(v.ent, d->entry, sizeof v.ent);
+    if (tuned && d->kind == kKCop)
+        for (int f = 0; f < 4; ++f)
+            for (int i = 0; i < v.slots && i < 7; ++i) v.ent[i][f] = tuned[f][i];
     const BalKindDesc& k = kBalKinds[d->kind];
     int changed = 0;
     char key[80];

@@ -1,13 +1,13 @@
 
 // ===================================================================== v5: event settings (ini, same keys as Remastered)
 enum TimeOfDay { kDawn, kMorning, kNoon, kAfternoon, kSunset, kNight, kTimeCount };
-enum Weather { kDry, kWet, kRain, kStorm, kWeatherCount };
+enum Weather { kDry, kWet, kRain, kStorm, kStormRain, kWeatherCount };  // 16.20: Storm = no rain, Storm + Rain
 enum WeaponsMode { kWeaponsClassic, kWeaponsCustom };
 enum Difficulty { kEasy, kMedium, kHard, kDifficultyCount };
 static const char* kTimeNames[kTimeCount] = {"Dawn", "Morning", "Noon", "Afternoon", "Sunset", "Night"};
 static const float kTimeHours[kTimeCount] = {6.0f, 9.0f, 12.0f, 15.5f, 19.5f, 23.0f};
-static const char* kWeatherNames[kWeatherCount] = {"Dry", "Wet", "Rain", "Storm"};
-static const char* kWeatherLabels[kWeatherCount] = {"Dry", "Wet roads", "Rain", "Storm"};
+static const char* kWeatherNames[kWeatherCount] = {"Dry", "Wet", "Rain", "Storm", "Storm+Rain"};
+static const char* kWeatherLabels[kWeatherCount] = {"Dry", "Wet roads", "Rain", "Storm", "Storm + Rain"};
 static const char* kDifficultyNames[kDifficultyCount] = {"Easy", "Medium", "Hard"};
 static const int kWeaponCount = 8, kMaxCharges = 5;
 static const char* kWeaponKeys[kWeaponCount] = {"RacerSpikeStrip", "RacerEMP", "Jammer", "Turbo",
@@ -41,6 +41,7 @@ static Settings ReadEventSettings() {
     EnsureKey("Conditions", "TimeOfDay", "Noon");
     EnsureKey("Conditions", "Weather", "Dry");
     EnsureKey("Conditions", "TimeProgression", "On");
+    EnsureKey("Conditions", "RainEverywhere", "1");  // 16.20 (rain.inc)
     EnsureKey("Race", "Racers", "7");
     EnsureKey("HotPursuit", "Racers", "3");
     EnsureKey("HotPursuit", "Cops", "4");
@@ -58,7 +59,9 @@ static Settings ReadEventSettings() {
     Settings s;
     s.difficulty = NameIndexA(IniString("Event", "Difficulty", "Medium"), kDifficultyNames, kDifficultyCount, kMedium);
     s.time = NameIndexA(IniString("Conditions", "TimeOfDay", "Noon"), kTimeNames, kTimeCount, kNoon);
-    s.weather = NameIndexA(IniString("Conditions", "Weather", "Dry"), kWeatherNames, kWeatherCount, kDry);
+    std::string wn = IniString("Conditions", "Weather", "Dry");
+    s.weather = NameIndexA(wn, kWeatherNames, kWeatherCount, kDry);
+    if (!_stricmp(wn.c_str(), "StormRain") || !_stricmp(wn.c_str(), "Storm + Rain")) s.weather = kStormRain;
     std::string tp = IniString("Conditions", "TimeProgression", "On");
     s.timeProgression = !(!_stricmp(tp.c_str(), "Off") || tp == "0" || !_stricmp(tp.c_str(), "false"));
     s.raceRacers = Clamp(IniInt("Race", "Racers", 7), 1, 7);
@@ -125,8 +128,9 @@ static const HpPreset kHpDefaults[kDifficultyCount] = {
     {"career Hot Pursuit 572362 Escape Lane (class 2)", 674399, 688501, 688502, 688454, 2.25f, 60.f, 0.17f, {0.25f, 0.25f, 0.35f, 0.35f, 0.25f, 0.25f}},
     {"career Hot Pursuit 572392 Hotting Up (class 3)", 674844, 688556, 688557, 688470, 2.75f, 60.f, 0.17f, {0.28f, 0.28f, 0.35f, 0.45f, 0.28f, 0.28f}},
     // 16.6: Hard's AI racers are Medium's (572392's racer balancing / profile / shortcuts): with 572398's the leader
-    // never gave back a gap (claude/hp2010-hard-leader-escape.md). Cops, toughness and respawn stay Hard's.
-    {"career Hot Pursuit 572398 Calm before the Storm (class 5) cops, 572392 Hotting Up (class 3) racers", 674844, 688556, 688557, 688472, 3.0f, 90.f, 0.17f, {0.33f, 0.33f, 0.33f, 0.33f, 0.33f, 0.33f}},
+    // never gave back a gap (claude/hp2010-hard-leader-escape.md). Cops and toughness stay Hard's.
+    // 16.21: respawn 90 -> 45 s (with two cops wrecked at once Hard had fewer cops than Medium for 90 s).
+    {"career Hot Pursuit 572398 Calm before the Storm (class 5) cops, 572392 Hotting Up (class 3) racers", 674844, 688556, 688557, 688472, 3.0f, 45.f, 0.17f, {0.33f, 0.33f, 0.33f, 0.33f, 0.33f, 0.33f}},
 };
 struct CopPreset { const char* source; uint32_t shortcuts, hpCops; float playerCopScale, racerTough[7]; };
 static const CopPreset kCopDefaults[kDifficultyCount] = {
@@ -213,7 +217,27 @@ static const char* kDifficultyIniHelp =
 
 #include "balancing.inc"
 
+// 16.21: Hot Pursuit Hard's CopRespawnTime default went from 90 to 45 s. An ini that still has 90 there (the old
+// default) is set to 45, once: [Updates] HardCopRespawn45=1 marks it done, so a 90 put back by hand stays.
+static void MigrateHardCopRespawn() {
+    if (GetPrivateProfileIntA("Updates", "HardCopRespawn45", 0, g_ini)) return;
+    std::string v = IniString("Difficulty.HotPursuit.Hard", "CopRespawnTime", "");
+    size_t a = v.find_first_not_of(" \t"), b = v.find_last_not_of(" \t");
+    if (a != std::string::npos) v = v.substr(a, b - a + 1);
+    if (v == "90" || v == "90.0" || v == "90.") {
+        WritePrivateProfileStringA("Difficulty.HotPursuit.Hard", "CopRespawnTime", "45", g_ini);
+        Log("ini: [Difficulty.HotPursuit.Hard] CopRespawnTime 90 (the old default) -> 45");
+    }
+    WritePrivateProfileStringA("Updates", "HardCopRespawn45", "1", g_ini);
+}
+
 static void LoadDifficultyTables() {
+    MigrateHardCopRespawn();  // 16.21
+    {
+        uint32_t ids[kDifficultyCount];
+        for (int d = 0; d < kDifficultyCount; ++d) ids[d] = kHpDefaults[d].cops;
+        MigrateCopTuning(ids);  // 16.22
+    }
     memcpy(kRacePresets, kRaceDefaults, sizeof kRacePresets);
     memcpy(kHpPresets, kHpDefaults, sizeof kHpPresets);
     memcpy(kCopPresets, kCopDefaults, sizeof kCopPresets);
@@ -289,7 +313,7 @@ static void LoadDifficultyTables() {
         changed += LoadBalancingSection(sec, g_bal[1][d][kRoleRace], h.race, bad);
         changed += LoadBalancingSection(sec, g_bal[1][d][kRoleProfile], h.profile, bad);
         changed += LoadBalancingSection(sec, g_bal[1][d][kRoleShortcuts], h.shortcuts, bad);
-        changed += LoadBalancingSection(sec, g_bal[1][d][kRoleCops], h.cops, bad);
+        changed += LoadBalancingSection(sec, g_bal[1][d][kRoleCops], h.cops, bad, kTunedCops[d]);  // 16.22
         num("PlayerToughness", h.playerScale); num("CopRespawnTime", h.respawn); num("RacerToughness", h.racerTough);
         list("CopToughness", h.copTough, 6);
         snprintf(sec, sizeof sec, "Difficulty.CopHotPursuit.%s", dn);
@@ -613,7 +637,9 @@ static double WrapHour(double h) {
     return h;
 }
 // SetTimeOfDay(start, finish, cycle, isWet, isRain, isThunder, isAlternativeWeather, overrideSun, sunDir)
+static volatile DWORD g_rainLuaThread;  // 16.20: the thread that runs the Lua natives (rain.inc ticks only there)
 static int __cdecl Hook_SetTimeOfDay(lua_State* L) {
+    g_rainLuaThread = GetCurrentThreadId();
     if (!E.singleRace) return g_origSetTimeOfDay(L);
     const Settings& s = g_set;
     int top = lua_gettop(L);
@@ -631,8 +657,9 @@ static int __cdecl Hook_SetTimeOfDay(lua_State* L) {
     }
     if (top >= 6) {
         SetFlagArg(L, 4, s.weather != kDry);
-        SetFlagArg(L, 5, s.weather == kRain || s.weather == kStorm);
-        SetFlagArg(L, 6, s.weather == kStorm);
+        // 16.20: Storm = thunder without rain; Storm + Rain = both (rain everywhere: rain.inc)
+        SetFlagArg(L, 5, s.weather == kRain || s.weather == kStormRain);
+        SetFlagArg(L, 6, s.weather == kStorm || s.weather == kStormRain);
     }
     Log("conditions: %s, %s, time progression %s (event %.2f -> %.2f h)", kTimeNames[s.time], kWeatherLabels[s.weather],
         s.timeProgression ? "on" : "off", oldStart, oldFinish);

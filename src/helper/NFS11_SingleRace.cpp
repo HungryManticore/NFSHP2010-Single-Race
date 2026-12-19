@@ -1,5 +1,20 @@
 // NFS11_SingleRace.asi - Single Race helper for the original Need for Speed Hot Pursuit (2010), NFS11.exe 1.0.5.0.
 // v10 (2026-11-26): names of the 23 Remastered-only routes (RouteNames.h, event set v3) set into empty strings.
+// v16.22 (2026-12-19, port of NFSHPR helper 61): racer Hot Pursuit cop defaults tuned from tester feedback (balancing.inc
+//   kTunedCops): Cops.AggressionDelay, Unknown_4efc142b, Unknown_ce85c0ee, Unknown_60f63364 per difficulty instead of
+//   the career records' values. Keys still at the old values are updated once ([Updates] CopTuning1622=1).
+// v16.21 (2026-12-19, port of NFSHPR helper 60; claude/single-race-cop-tuning.md): a) Hot Pursuit Hard CopRespawnTime
+//   default 90 -> 45 s; an ini still at 90 is set to 45 once ([Updates] HardCopRespawn45=1). b) Stuck-cop watchdog: a
+//   cop the game moves back and forth between two far spots (each jump restarted the stuck timer; 16.20 log, cops 5
+//   and 7 on route 27) is re-placed behind the player after three jumps back (PING-PONG in the log).
+// v16.20 (2026-12-19): rain everywhere (rain.inc, port of NFSHPR helper 59): with Weather Rain or Storm + Rain the rain
+//   falls on the whole map, not only in the game's own rain areas, and not under roofs (map collision above the
+//   camera). Weather Storm is now thunder without rain (isRain off); the new Storm + Rain (ini Storm+Rain) is the old
+//   Storm. ini [Conditions] RainEverywhere=1 (0 = off).
+// v16.19 (2026-12-16): the cop respawn behind the player no longer takes its point and direction from a seam of the
+//   learned race line (route<n>.csv bins recorded with different lag; the direction across a seam points backwards, so
+//   the cop faced against the race): a learned point counts only with both neighbour steps under 45 m and its direction
+//   agreeing with the estimated line, else the estimated line is used (parked_cops.inc RouteAt; as NFSHPR helper 58).
 // v16.18 (2026-12-13): parked cops: only as many cops are parked as the route has spots (counted at launch from the
 //   race line known before the race); the others start behind the racers, in the intro, as usual.
 // v16.17 (2026-12-13): parked cops: a player still behind the start line at the first deploy poll (route distance
@@ -105,7 +120,7 @@
 #include <algorithm>
 
 static const DWORD kExpectedTimestamp = 0x4DC1385A;
-static const char* kVersion = "helper 16.18";
+static const char* kVersion = "helper 16.22";
 #include "VehicleTable.h"
 #include "PaintTable.h"
 
@@ -661,6 +676,7 @@ static bool InstallIntroHook() {
 #include "cops_fix.inc"
 #include "safe_respawn.inc"
 #include "parked_cops.inc"
+#include "rain.inc"  // 16.20
 
 // ---- keys
 static DWORD WINAPI KeyThread(LPVOID) {
@@ -762,6 +778,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     InstallSafeRespawn();
     InstallStuckWatchdog();
     InstallParkedCops();
+    InstallRain();  // 16.20
     InstallMenu();
     StartMenuLabel();
     if (InstallTagPatch()) Log("intro tags hooked (tag string load %08X)", kTagLoad);

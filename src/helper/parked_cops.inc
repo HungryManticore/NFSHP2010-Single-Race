@@ -208,29 +208,46 @@ static bool RoutePut(float sv, float x, float y, float z) {  // (lock held)
 }
 // A point on the race line at route distance sv (and the race direction there): the learned line where it has the
 // point and its neighbours, else the estimated one (scaled to the race distance rd). Takes the lock.
+// v16.19: the learned line has seams where neighbouring bins were recorded by competitors with a different lag (the
+// line jumps back 60-1400 m between two bins); the direction across a seam points backwards, so a cop respawned behind
+// the player there faced against the race. A learned point is used only when both steps to its neighbours are under
+// 45 m and its direction agrees with the estimated line (cos >= 0.5); else the estimated point is used.
 static bool RouteAt(float sv, float rd, float p[3], float t[2]) {
     RouteLock lk;
     LONG ev = g_srEventId;
     if (ev <= 0) return false;
     RouteUse(RouteKey(ev));
+    float ep[3] = {0, 0, 0}, et[2] = {0, 0};
+    bool estOk = false;
+    if (g_est.size() >= 3 && rd > 0) {
+        float se = sv * g_estTotal / rd;
+        size_t i = 1;
+        while (i + 1 < g_est.size() && g_est[i].s < se) ++i;
+        if (i + 1 < g_est.size()) {
+            float tx = g_est[i + 1].x - g_est[i - 1].x, tz = g_est[i + 1].z - g_est[i - 1].z, tl = std::sqrt(tx * tx + tz * tz);
+            if (tl > 5.f) {
+                ep[0] = g_est[i].x; ep[1] = g_est[i].y; ep[2] = g_est[i].z;
+                et[0] = tx / tl; et[1] = tz / tl;
+                estOk = true;
+            }
+        }
+    }
     long b = (long)(sv / kBin);
     if (b >= 1 && b + 1 < (long)g_bins.size() && g_bins[b].have && g_bins[b - 1].have && g_bins[b + 1].have) {
-        float tx = g_bins[b + 1].x - g_bins[b - 1].x, tz = g_bins[b + 1].z - g_bins[b - 1].z, tl = std::sqrt(tx * tx + tz * tz);
-        if (tl > 5.f) {
-            p[0] = g_bins[b].x; p[1] = g_bins[b].y; p[2] = g_bins[b].z;
+        const Bin &a = g_bins[b - 1], &m = g_bins[b], &n = g_bins[b + 1];
+        float s1x = m.x - a.x, s1z = m.z - a.z, s2x = n.x - m.x, s2z = n.z - m.z;
+        float tx = n.x - a.x, tz = n.z - a.z, tl = std::sqrt(tx * tx + tz * tz);
+        bool ok = tl > 5.f && s1x * s1x + s1z * s1z < 45.f * 45.f && s2x * s2x + s2z * s2z < 45.f * 45.f;
+        if (ok && estOk && (tx * et[0] + tz * et[1]) / tl < 0.5f) ok = false;
+        if (ok) {
+            p[0] = m.x; p[1] = m.y; p[2] = m.z;
             t[0] = tx / tl; t[1] = tz / tl;
             return true;
         }
     }
-    if (g_est.size() < 3 || rd <= 0) return false;
-    float se = sv * g_estTotal / rd;
-    size_t i = 1;
-    while (i + 1 < g_est.size() && g_est[i].s < se) ++i;
-    if (i + 1 >= g_est.size()) return false;
-    float tx = g_est[i + 1].x - g_est[i - 1].x, tz = g_est[i + 1].z - g_est[i - 1].z, tl = std::sqrt(tx * tx + tz * tz);
-    if (!(tl > 5.f)) return false;
-    p[0] = g_est[i].x; p[1] = g_est[i].y; p[2] = g_est[i].z;
-    t[0] = tx / tl; t[1] = tz / tl;
+    if (!estOk) return false;
+    p[0] = ep[0]; p[1] = ep[1]; p[2] = ep[2];
+    t[0] = et[0]; t[1] = et[1];
     return true;
 }
 static DWORD WINAPI RouteThread(LPVOID) {

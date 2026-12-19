@@ -62,7 +62,7 @@ static void WriteConditions(const Settings& s, const char* why) {
     uint32_t i1 = tod, i2 = 0;
     if (s.weather == kWet) { i1 = kIconWet; i2 = tod; }
     else if (s.weather == kRain) { i1 = kIconRain; i2 = night ? kIconMoon : 0; }
-    else if (s.weather == kStorm) { i1 = kIconStorm; i2 = night ? kIconMoon : 0; }
+    else if (s.weather == kStorm || s.weather == kStormRain) { i1 = kIconStorm; i2 = night ? kIconMoon : 0; }
     int w = 0;
     for (int i = 0; i < g_nSrRecords; ++i) {
         uint8_t* d = g_srRecords[i].d;
@@ -72,9 +72,9 @@ static void WriteConditions(const Settings& s, const char* why) {
         *(float*)(d + kFTod) = start;
         *(float*)(d + kFFinish) = fin;
         d[kFWet] = s.weather != kDry;
-        d[kFRain] = s.weather == kRain || s.weather == kStorm;
-        d[kFThunder] = s.weather == kStorm;
-        d[kFAlt] = s.weather == kRain || s.weather == kStorm;
+        d[kFRain] = s.weather == kRain || s.weather == kStormRain;  // 16.20: Storm = no rain
+        d[kFThunder] = s.weather == kStorm || s.weather == kStormRain;
+        d[kFAlt] = s.weather == kRain || s.weather == kStorm || s.weather == kStormRain;
         d[kFOverrideSun] = 0;
         *(uint32_t*)(d + kFIcons) = i1;
         *(uint32_t*)(d + kFIcons + 4) = i2;
