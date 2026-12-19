@@ -1,13 +1,13 @@
 
 // ===================================================================== v5: event settings (ini, same keys as Remastered)
 enum TimeOfDay { kDawn, kMorning, kNoon, kAfternoon, kSunset, kNight, kTimeCount };
-enum Weather { kDry, kWet, kRain, kStorm, kWeatherCount };
+enum Weather { kDry, kWet, kRain, kStorm, kStormRain, kWeatherCount };  // 16.20: Storm = no rain, Storm + Rain
 enum WeaponsMode { kWeaponsClassic, kWeaponsCustom };
 enum Difficulty { kEasy, kMedium, kHard, kDifficultyCount };
 static const char* kTimeNames[kTimeCount] = {"Dawn", "Morning", "Noon", "Afternoon", "Sunset", "Night"};
 static const float kTimeHours[kTimeCount] = {6.0f, 9.0f, 12.0f, 15.5f, 19.5f, 23.0f};
-static const char* kWeatherNames[kWeatherCount] = {"Dry", "Wet", "Rain", "Storm"};
-static const char* kWeatherLabels[kWeatherCount] = {"Dry", "Wet roads", "Rain", "Storm"};
+static const char* kWeatherNames[kWeatherCount] = {"Dry", "Wet", "Rain", "Storm", "Storm+Rain"};
+static const char* kWeatherLabels[kWeatherCount] = {"Dry", "Wet roads", "Rain", "Storm", "Storm + Rain"};
 static const char* kDifficultyNames[kDifficultyCount] = {"Easy", "Medium", "Hard"};
 static const int kWeaponCount = 8, kMaxCharges = 5;
 static const char* kWeaponKeys[kWeaponCount] = {"RacerSpikeStrip", "RacerEMP", "Jammer", "Turbo",
@@ -41,6 +41,7 @@ static Settings ReadEventSettings() {
     EnsureKey("Conditions", "TimeOfDay", "Noon");
     EnsureKey("Conditions", "Weather", "Dry");
     EnsureKey("Conditions", "TimeProgression", "On");
+    EnsureKey("Conditions", "RainEverywhere", "1");  // 16.20 (rain.inc)
     EnsureKey("Race", "Racers", "7");
     EnsureKey("HotPursuit", "Racers", "3");
     EnsureKey("HotPursuit", "Cops", "4");
@@ -58,7 +59,9 @@ static Settings ReadEventSettings() {
     Settings s;
     s.difficulty = NameIndexA(IniString("Event", "Difficulty", "Medium"), kDifficultyNames, kDifficultyCount, kMedium);
     s.time = NameIndexA(IniString("Conditions", "TimeOfDay", "Noon"), kTimeNames, kTimeCount, kNoon);
-    s.weather = NameIndexA(IniString("Conditions", "Weather", "Dry"), kWeatherNames, kWeatherCount, kDry);
+    std::string wn = IniString("Conditions", "Weather", "Dry");
+    s.weather = NameIndexA(wn, kWeatherNames, kWeatherCount, kDry);
+    if (!_stricmp(wn.c_str(), "StormRain") || !_stricmp(wn.c_str(), "Storm + Rain")) s.weather = kStormRain;
     std::string tp = IniString("Conditions", "TimeProgression", "On");
     s.timeProgression = !(!_stricmp(tp.c_str(), "Off") || tp == "0" || !_stricmp(tp.c_str(), "false"));
     s.raceRacers = Clamp(IniInt("Race", "Racers", 7), 1, 7);
@@ -613,7 +616,9 @@ static double WrapHour(double h) {
     return h;
 }
 // SetTimeOfDay(start, finish, cycle, isWet, isRain, isThunder, isAlternativeWeather, overrideSun, sunDir)
+static volatile DWORD g_rainLuaThread;  // 16.20: the thread that runs the Lua natives (rain.inc ticks only there)
 static int __cdecl Hook_SetTimeOfDay(lua_State* L) {
+    g_rainLuaThread = GetCurrentThreadId();
     if (!E.singleRace) return g_origSetTimeOfDay(L);
     const Settings& s = g_set;
     int top = lua_gettop(L);
@@ -631,8 +636,9 @@ static int __cdecl Hook_SetTimeOfDay(lua_State* L) {
     }
     if (top >= 6) {
         SetFlagArg(L, 4, s.weather != kDry);
-        SetFlagArg(L, 5, s.weather == kRain || s.weather == kStorm);
-        SetFlagArg(L, 6, s.weather == kStorm);
+        // 16.20: Storm = thunder without rain; Storm + Rain = both (rain everywhere: rain.inc)
+        SetFlagArg(L, 5, s.weather == kRain || s.weather == kStormRain);
+        SetFlagArg(L, 6, s.weather == kStorm || s.weather == kStormRain);
     }
     Log("conditions: %s, %s, time progression %s (event %.2f -> %.2f h)", kTimeNames[s.time], kWeatherLabels[s.weather],
         s.timeProgression ? "on" : "off", oldStart, oldFinish);
