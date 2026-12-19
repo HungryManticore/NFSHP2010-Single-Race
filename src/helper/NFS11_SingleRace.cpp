@@ -1,5 +1,9 @@
 // NFS11_SingleRace.asi - Single Race helper for the original Need for Speed Hot Pursuit (2010), NFS11.exe 1.0.5.0.
 // v10 (2026-11-26): names of the 23 Remastered-only routes (RouteNames.h, event set v3) set into empty strings.
+// v16.19 (2026-12-16): the cop respawn behind the player no longer takes its point and direction from a seam of the
+//   learned race line (route<n>.csv bins recorded with different lag; the direction across a seam points backwards, so
+//   the cop faced against the race): a learned point counts only with both neighbour steps under 45 m and its direction
+//   agreeing with the estimated line, else the estimated line is used (parked_cops.inc RouteAt; as NFSHPR helper 58).
 // v16.18 (2026-12-13): parked cops: only as many cops are parked as the route has spots (counted at launch from the
 //   race line known before the race); the others start behind the racers, in the intro, as usual.
 // v16.17 (2026-12-13): parked cops: a player still behind the start line at the first deploy poll (route distance
@@ -105,7 +109,7 @@
 #include <algorithm>
 
 static const DWORD kExpectedTimestamp = 0x4DC1385A;
-static const char* kVersion = "helper 16.18";
+static const char* kVersion = "helper 16.19";
 #include "VehicleTable.h"
 #include "PaintTable.h"
 
