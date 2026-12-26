@@ -8,6 +8,8 @@
 //   game's GetAsyncKeyState import is redirected, so the game reads no keys while the menu is open.
 // * Controller: the game's XInputGetState import (xinput1_3 ordinal 2) is redirected: the menu sees the real pad, the
 //   game an empty one while the menu is open. Back / View opens the menu on the picker (and is kept from the game there).
+// * 16.23: the Grid tab (as in the Remastered helper 63): the D-pad / arrows move between the fields, X / Space opens a
+//   field's list, A / Enter takes the entry, B / Esc closes it.
 // * Only on the Single Race picker (SR_PickerVisible). Settings are read from / saved to the ini.
 
 #include "SR_Shared9.h"
@@ -39,6 +41,7 @@ const char* const kWeaponsModeNames[kWeaponsModeCount] = {"Classic", "Custom"};
 const char* const kWeaponLabels[kWeaponCount] = {"Spike Strip", "EMP", "Jammer", "Turbo", "Spike Strip", "EMP", "Roadblock", "Helicopter"};
 const int kClassicCharges[kWeaponCount] = {0, 0, 0, 0, 3, 0, 3, 2};
 const char* const kDifficultyNames[kDifficultyCount] = {"Easy", "Medium", "Hard"};
+const char* const kGridModeNames[kGridModeCount] = {"Random", "Custom"};
 
 // ====================================================================== state
 
@@ -70,10 +73,22 @@ bool g_waitKeyRelease;
 
 Conditions M;
 int g_row;
-enum Tab { kTabSetup, kTabWeapons, kTabCount };
-const char* const kTabNames[kTabCount] = {"Race setup", "Weapons"};
+enum Tab { kTabSetup, kTabWeapons, kTabGrid, kTabCount };
+const char* const kTabNames[kTabCount] = {"Race setup", "Weapons", "Grid"};
 int g_tab;
-enum { kRowTabs, kRowMode, kRowTime, kRowTimeProgression, kRowWeather, kRowTraffic, kRowDifficulty, kRowRacers, kRowCops, kRowParked, kRowWeaponLevel, kRowWeapons, kRowFirstCharge };
+enum { kRowTabs, kRowMode, kRowTime, kRowTimeProgression, kRowWeather, kRowTraffic, kRowDifficulty, kRowRacers, kRowCops, kRowParked, kRowGrid, kRowWeaponLevel, kRowWeapons, kRowFirstCharge,
+       kRowFirstGridField = kRowFirstCharge + kWeaponCount,  // + side * kGridSlots * 2 + slot * 2 + (0 car, 1 paint)
+       kRowIdCount = kRowFirstGridField + kGridSideCount * kGridSlots * 2 };
+int GridField(int side, int slot, int col) { return kRowFirstGridField + (side * kGridSlots + slot) * 2 + col; }
+// The AI cars of one side in the chosen mode: Race and Cop Hot Pursuit have racers only.
+int GridCount(int side) {
+    if (side == kGridCops) return M.eventMode == kModeHotPursuit ? M.hpCops : 0;
+    return M.eventMode == kModeHotPursuit ? M.hpRacers : M.eventMode == kModeCopPursuit ? M.copRacers : M.raceRacers;
+}
+// v63: the drop-down list of a Grid field, open while g_listOpen (the field is the selected row)
+bool g_listOpen;
+int g_listSel, g_listTop;     // the cursor and the first entry shown
+const int kListRows = 10;     // entries shown at once
 int VisibleRows(int* ids) {
     int n = 0;
     ids[n++] = kRowTabs;
@@ -85,7 +100,12 @@ int VisibleRows(int* ids) {
         ids[n++] = kRowTraffic;
         ids[n++] = kRowDifficulty;
         ids[n++] = kRowRacers;
-        if (M.eventMode == kModeHotPursuit) { ids[n++] = kRowCops; ids[n++] = kRowParked; }
+        if (M.eventMode == kModeHotPursuit) { ids[n++] = kRowCops; ids[n++] = kRowParked; }  // Race and Cop Hot Pursuit: racers only
+        ids[n++] = kRowGrid;
+    } else if (g_tab == kTabGrid) {  // Random: the fields are greyed out and the cursor stays on the tab bar
+        for (int side = 0; M.grid == kGridCustom && side < kGridSideCount; ++side)
+            for (int k = 0; k < GridCount(side); ++k)
+                for (int col = 0; col < 2; ++col) ids[n++] = GridField(side, k, col);
     } else {
         ids[n++] = kRowWeaponLevel;
         ids[n++] = kRowWeapons;
@@ -95,11 +115,11 @@ int VisibleRows(int* ids) {
     return n;
 }
 int RowCount() {
-    int ids[kRowFirstCharge + kWeaponCount];
+    int ids[kRowIdCount];
     return VisibleRows(ids);
 }
 int RowId(int index) {
-    int ids[kRowFirstCharge + kWeaponCount];
+    int ids[kRowIdCount];
     int n = VisibleRows(ids);
     return index >= 0 && index < n ? ids[index] : -1;
 }
@@ -145,7 +165,7 @@ struct XGamepad { WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; };
 struct XState { DWORD packet; XGamepad pad; };
 typedef DWORD(WINAPI* XGetState_t)(DWORD, XState*);
 const WORD kPadUp = 0x0001, kPadDown = 0x0002, kPadLeft = 0x0004, kPadRight = 0x0008, kPadStart = 0x0010, kPadBack = 0x0020, kPadLB = 0x0100,
-           kPadRB = 0x0200, kPadA = 0x1000, kPadB = 0x2000;
+           kPadRB = 0x0200, kPadA = 0x1000, kPadB = 0x2000, kPadX = 0x4000;
 
 XGetState_t g_realGetState;
 volatile LONG g_padButtons[4];
@@ -195,6 +215,7 @@ void OpenMenu() {
     M = SR_GetConditions();
     g_tab = kTabSetup;
     g_row = 1;  // the first setting (Mode); up reaches the tab bar
+    g_listOpen = false;
     g_menuOpen = true;
     SR_Log("conditions menu opened (%s, %s, %s, %s, weapons %s, AI: race %d racers, hot pursuit %d racers + %d cops, "
            "cop hot pursuit %d racers)",
@@ -210,6 +231,7 @@ void CloseMenu(bool save) {
         else SR_Log("conditions menu saved: traffic level %d (%d %%)", t.traffic, t.trafficPct);
     }
     g_menuOpen = false;
+    g_listOpen = false;
     g_blockUntil = Now() + 400;
     g_waitPadRelease = true;
     g_waitKeyRelease = true;
@@ -219,12 +241,14 @@ void CloseMenu(bool save) {
            kEventModeNames[c.eventMode], kDifficultyNames[c.difficulty], kTimeNames[c.time], c.timeProgression ? "on" : "off", kWeatherNames[c.weather], kWeaponsModeNames[c.weaponsMode], c.weaponLevel, c.charges[0], c.charges[1],
            c.charges[2], c.charges[3], c.charges[4], c.charges[5], c.charges[6], c.charges[7], c.raceRacers, c.hpRacers, c.hpCops,
            c.hpParked, c.copRacers);
+    if (save) SR_Log("conditions menu saved: grid %s", kGridModeNames[c.grid]);
 }
 
 // LB / RB, or left / right on the tab bar. The cursor stays on the tab bar, or goes to the tab's first setting.
 void SwitchTab(int dir) {
     g_tab = (g_tab + dir + kTabCount) % kTabCount;
     if (g_row != 0) g_row = 1;
+    if (g_row >= RowCount()) g_row = RowCount() - 1;  // the Grid tab with a random grid has no fields to choose
 }
 
 // AI count rows. Race: 1-7 racers. Hot Pursuit: 1-6 racers and 1-6 cops, 7 in all at most: a step up that would
@@ -254,6 +278,70 @@ void StepCount(int id, int dir) {
     if (M.hpParked > M.hpCops) M.hpParked = M.hpCops;
 }
 
+// ---- the Grid tab's fields and their lists (v63)
+
+// The Grid field at the cursor, or null.
+GridCar* FieldAt(int row, int* side, int* col) {
+    int f = RowId(row) - kRowFirstGridField;
+    if (f < 0) return nullptr;
+    *side = f / (kGridSlots * 2);
+    *col = f & 1;
+    return &M.gridCars[*side][f / 2 % kGridSlots];
+}
+// Cars: Random, then the side's cars by name. Paints: those of the field's car (a random car: Random only).
+int ListCount(const GridCar& g, int side, int col) {
+    if (!col) return Grid_CarCount(side) + 1;
+    int n = Grid_FinishCount(g.car);
+    return n > 0 ? n : 1;
+}
+const char* ListText(const GridCar& g, int side, int col, int i, char* buf, int size) {
+    if (col) return Grid_FinishName(Grid_FinishAt(g.car, i), buf, size);
+    return Grid_CarName(i ? Grid_CarAt(side, i - 1) : 0);
+}
+int ListCurrent(const GridCar& g, int side, int col) {
+    if (col) return Grid_FinishIndex(g);
+    for (int i = 0; g.car && i < Grid_CarCount(side); ++i)
+        if (Grid_CarAt(side, i) == g.car) return i + 1;
+    return 0;
+}
+void ListShow(int count) {  // scrolls the cursor into view
+    if (g_listTop > g_listSel) g_listTop = g_listSel;
+    if (g_listTop < g_listSel - kListRows + 1) g_listTop = g_listSel - kListRows + 1;
+    if (g_listTop > count - kListRows) g_listTop = count - kListRows;
+    if (g_listTop < 0) g_listTop = 0;
+}
+void OpenList() {
+    int side, col;
+    const GridCar* g = FieldAt(g_row, &side, &col);
+    if (!g) return;
+    g_listSel = ListCurrent(*g, side, col);
+    g_listTop = g_listSel - kListRows / 2;
+    ListShow(ListCount(*g, side, col));
+    g_listOpen = true;
+}
+void MoveList(int by, bool wrap) {
+    int side, col;
+    const GridCar* g = FieldAt(g_row, &side, &col);
+    if (!g) return;
+    int n = ListCount(*g, side, col), to = g_listSel + by;
+    if (to < 0) to = wrap && g_listSel == 0 ? n - 1 : 0;
+    else if (to >= n) to = wrap && g_listSel == n - 1 ? 0 : n - 1;
+    g_listSel = to;
+    ListShow(n);
+}
+void CloseList(bool take) {
+    int side, col;
+    GridCar* g = FieldAt(g_row, &side, &col);
+    if (take && g) {
+        if (col) *g = Grid_FinishAt(g->car, g_listSel);
+        else {
+            uint32_t car = g_listSel ? Grid_CarAt(side, g_listSel - 1) : 0;
+            if (car != g->car) *g = Grid_FinishAt(car, 0);  // a new car starts with its first paint
+        }
+    }
+    g_listOpen = false;
+}
+
 void Step(int dir) {
     int id = RowId(g_row);
     if (id == kRowTabs) SwitchTab(dir);
@@ -268,7 +356,10 @@ void Step(int dir) {
         M.weaponLevel = (M.weaponLevel - kWeaponLevelMin + dir + kWeaponLevelMax - kWeaponLevelMin + 1) %
                             (kWeaponLevelMax - kWeaponLevelMin + 1) + kWeaponLevelMin;
     else if (id == kRowWeapons) M.weaponsMode = (M.weaponsMode + dir + kWeaponsModeCount) % kWeaponsModeCount;
-    else if (id >= kRowFirstCharge) {
+    else if (id == kRowGrid) M.grid = (M.grid + dir + kGridModeCount) % kGridModeCount;
+    else if (id >= kRowFirstGridField) {
+        if (((id - kRowFirstGridField) & 1) != (dir > 0)) g_row += dir;  // car <-> paint
+    } else if (id >= kRowFirstCharge) {
         int& n = M.charges[id - kRowFirstCharge];
         n += dir;
         if (n < 0) n = 0;
@@ -277,6 +368,12 @@ void Step(int dir) {
 }
 
 void MoveRow(int dir) {
+    if (g_tab == kTabGrid && g_row > 0) {  // two fields per line: up / down stays in the column
+        int to = g_row + 2 * dir;
+        if (to < 1) g_row = 0;
+        else if (to < RowCount()) g_row = to;
+        return;
+    }
     g_row += dir;
     if (g_row < 0) g_row = 0;
     if (g_row >= RowCount()) g_row = RowCount() - 1;
@@ -329,13 +426,15 @@ void DrawKeycap(ImDrawList* dl, const char* text, float x, float cy) {
     DrawAt(dl, g_fontReg, x + (w - TextW(g_fontReg, text, size)) * 0.5f, top + l.h * 0.47f + cap * 0.5f, IM_COL32(255, 255, 255, 255), text, size);
 }
 
-// One prompt: up to two icons (or a named keycap) and its label.
-struct Prompt { int icon1, icon2; const char* keycap; const char* label; };
+// One prompt: up to four icons (or a named keycap) and its label.
+struct Prompt { int icon1, icon2; const char* keycap; const char* label; int icon3 = -1, icon4 = -1; };
 float PromptIconsW(const Prompt& p, float gap) {
     float w = 0;
     if (p.keycap) w += KeycapWidth(p.keycap);
     if (p.icon1 >= 0) w += g_icons[p.icon1].w;
     if (p.icon2 >= 0) w += gap + g_icons[p.icon2].w;
+    if (p.icon3 >= 0) w += gap + g_icons[p.icon3].w;
+    if (p.icon4 >= 0) w += gap + g_icons[p.icon4].w;
     return w;
 }
 float PromptH(const Prompt& p) {
@@ -361,7 +460,9 @@ void PromptBar(const Prompt* ps, int n, ImU32 col) {
         if (i) x += gapItems;
         if (q.keycap) { DrawKeycap(dl, q.keycap, x, cy); x += KeycapWidth(q.keycap); }
         if (q.icon1 >= 0) { DrawIcon(dl, q.icon1, x, cy); x += g_icons[q.icon1].w; }
-        if (q.icon2 >= 0) { x += gapIcons; DrawIcon(dl, q.icon2, x, cy); x += g_icons[q.icon2].w; }
+        const int more[] = {q.icon2, q.icon3, q.icon4};
+        for (int ic : more)
+            if (ic >= 0) { x += gapIcons; DrawIcon(dl, ic, x, cy); x += g_icons[ic].w; }
         x += gapText;
         Upper(q.label, up, 64);
         DrawAt(dl, g_fontReg, x, cy + g_regCap * 0.5f, col, up);
@@ -372,10 +473,11 @@ void PromptBar(const Prompt* ps, int n, ImU32 col) {
 
 // ---------------------------------------------------------------------- the menu
 
+float g_gridFinishX;  // the Grid tab's second column
 void MeasureLayout() {
     const float em = g_fontPx;
     char up[64], v[64];
-    const char* labels[] = {"Mode", "Time of day", "Time progression", "Weather", "Traffic", "Difficulty", "Racers", "Cops", "Parked cops", "Weapon level", "Weapons"};
+    const char* labels[] = {"Mode", "Time of day", "Time progression", "Weather", "Traffic", "Difficulty", "Racers", "Cops", "Parked cops", "Grid", "Weapon level", "Weapons"};
     float lw = 0, vw = 0;
     for (const char* l : labels) { float t = TextW(g_fontIt, Upper(l, up, 64)); if (t > lw) lw = t; }
     for (int w = 0; w < kWeaponCount; ++w) {
@@ -398,6 +500,28 @@ void MeasureLayout() {
     float tabs = em * 0.6f + em * 3.6f;  // the tab bar: names, gaps and the "<  >" marker
     for (int t = 0; t < kTabCount; ++t) tabs += TextW(g_fontIt, Upper(kTabNames[t], up, 64)) + em * 1.6f;
     if (tabs > g_rowW) g_rowW = tabs;
+    // the Grid tab: two columns of fields, as wide as the longest car name and the longest paint name
+    static float carW, finishW, forPx;
+    if (forPx != g_fontPx) {
+        forPx = g_fontPx;
+        carW = finishW = 0;
+        for (int side = 0; side < kGridSideCount; ++side)
+            for (int i = 0; i < Grid_CarCount(side); ++i) {
+                uint32_t car = Grid_CarAt(side, i);
+                float t = TextW(g_fontReg, Grid_CarName(car));
+                if (t > carW) carW = t;
+                char b[32];
+                for (int k = 0; k < Grid_FinishCount(car); ++k) {
+                    t = TextW(g_fontReg, Grid_FinishName(Grid_FinishAt(car, k), b, sizeof(b)));
+                    if (t > finishW) finishW = t;
+                }
+            }
+    }
+    if (g_tab == kTabGrid) {
+        g_gridFinishX = carW + em * 2.5f;  // text margin, triangle, gap
+        float w = g_gridFinishX + finishW + em * 2.1f;
+        if (w > g_rowW) g_rowW = w;
+    }
 }
 
 // The vertical centre of a row's text is shared by both fonts: same baseline, caps centred on the regular font.
@@ -457,6 +581,75 @@ void SubHeading(const char* text) {
     ImGui::Dummy(ImVec2(g_rowW, em * 1.2f));
 }
 
+// A small triangle pointing down (the mark of a drop-down field) or up, centred at x, y.
+void Triangle(ImDrawList* dl, float x, float y, bool up, ImU32 col) {
+    float w = g_fontPx * 0.24f, h = g_fontPx * (up ? -0.13f : 0.13f);
+    if (up) dl->AddTriangleFilled(ImVec2(x - w, y - h), ImVec2(x, y + h), ImVec2(x + w, y - h), col);
+    else dl->AddTriangleFilled(ImVec2(x - w, y - h), ImVec2(x + w, y - h), ImVec2(x, y + h), col);
+}
+
+// One line of the Grid tab: the car and its paint, two drop-down fields. With a random grid both are greyed out.
+ImVec2 g_listField[2];  // the corners of the selected field, for the list
+void GridRow(int side, int slot) {
+    const float em = g_fontPx;
+    const bool custom = M.grid == kGridCustom;
+    const GridCar g = custom ? M.gridCars[side][slot] : GridCar{0, 0, 0};
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float by = RowBaseline(p.y);
+    char b[32];
+    for (int col = 0; col < 2; ++col) {
+        bool sel = RowId(g_row) == GridField(side, slot, col);
+        ImVec2 c0(p.x + (col ? g_gridFinishX : 0), p.y), c1(p.x + (col ? g_rowW : g_gridFinishX - em * 0.4f), p.y + em * 1.8f);
+        ImU32 text = sel ? IM_COL32(255, 158, 31, 255) : ImGui::GetColorU32(custom ? ImGuiCol_Text : ImGuiCol_TextDisabled);
+        if (sel) {
+            dl->AddRectFilled(c0, c1, IM_COL32(255, 158, 31, 60), em * 0.25f);
+            g_listField[0] = c0;
+            g_listField[1] = c1;
+        }
+        dl->AddRect(c0, c1, sel ? IM_COL32(255, 158, 31, 200) : IM_COL32(160, 160, 160, custom ? 90 : 40), em * 0.25f);
+        DrawAt(dl, g_fontReg, c0.x + em * 0.6f, by, text, col ? Grid_FinishName(g, b, sizeof(b)) : Grid_CarName(g.car));
+        if (custom) Triangle(dl, c1.x - em * 0.8f, p.y + em * 0.9f, false, text);
+    }
+    ImGui::Dummy(ImVec2(g_rowW, em * 1.8f));
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + em * 2.0f));
+}
+
+// The open list, over everything else: below its field if it fits above the prompts (footer), otherwise above the field.
+// Amber text = the field's present choice, highlight = the cursor.
+void DrawList(float footer) {
+    int side, col;
+    const GridCar* g = FieldAt(g_row, &side, &col);
+    if (!g) return;
+    const float em = g_fontPx, rowH = em * 1.6f, pad = em * 0.25f;
+    const int n = ListCount(*g, side, col), shown = n < kListRows ? n : kListRows, current = ListCurrent(*g, side, col);
+    const float h = shown * rowH + pad * 2, x0 = g_listField[0].x, x1 = g_listField[1].x;
+    float y = g_listField[1].y + em * 0.1f;
+    if (y + h > footer) {
+        y = g_listField[0].y - em * 0.1f - h;
+        if (y < em * 0.3f) y = footer - h;
+        if (y < em * 0.3f) y = em * 0.3f;
+    }
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + h), IM_COL32(27, 30, 38, 255), em * 0.25f);
+    dl->AddRect(ImVec2(x0, y), ImVec2(x1, y + h), IM_COL32(255, 158, 31, 200), em * 0.25f);
+    const bool scroll = n > shown;
+    char b[32];
+    for (int i = 0; i < shown; ++i) {
+        int k = g_listTop + i;
+        float t = y + pad + i * rowH;
+        if (k == g_listSel)
+            dl->AddRectFilled(ImVec2(x0 + pad, t), ImVec2(x1 - (scroll ? em * 0.8f : pad), t + rowH), IM_COL32(255, 158, 31, 90), em * 0.2f);
+        DrawAt(dl, g_fontReg, x0 + em * 0.6f, t + rowH * 0.5f + g_regCap * 0.5f,
+               k == current ? IM_COL32(255, 158, 31, 255) : IM_COL32(255, 255, 255, 255), ListText(*g, side, col, k, b, sizeof(b)));
+    }
+    if (scroll) {
+        float t = y + pad, len = shown * rowH, bar = len * shown / n, at = t + (len - bar) * g_listTop / (n - shown);
+        dl->AddRectFilled(ImVec2(x1 - em * 0.5f, t), ImVec2(x1 - em * 0.25f, t + len), IM_COL32(255, 255, 255, 30), em * 0.1f);
+        dl->AddRectFilled(ImVec2(x1 - em * 0.5f, at), ImVec2(x1 - em * 0.25f, at + bar), IM_COL32(255, 158, 31, 200), em * 0.1f);
+    }
+}
+
 void DrawMenu() {
     ImGuiIO& io = ImGui::GetIO();
     const float em = g_fontPx;
@@ -492,6 +685,14 @@ void DrawMenu() {
             sprintf(r, "%d", M.eventMode == kModeCopPursuit ? M.copRacers : M.raceRacers);
             Row(kRowRacers, "Racers", r);
         }
+        Row(kRowGrid, "Grid", kGridModeNames[M.grid]);
+    } else if (g_tab == kTabGrid) {  // laid out every frame from the mode and AI counts of the first tab
+        for (int side = 0; side < kGridSideCount; ++side) {
+            if (!GridCount(side)) continue;
+            ImGui::Dummy(ImVec2(0, em * 0.2f));
+            SubHeading(side == kGridCops ? "Cops" : "Racers");
+            for (int k = 0; k < GridCount(side); ++k) GridRow(side, k);
+        }
     } else {
         char lv[16];
         sprintf(lv, "Level %d", M.weaponLevel);
@@ -514,11 +715,28 @@ void DrawMenu() {
         if (!custom) ImGui::PopStyleColor();
     }
     ImGui::Dummy(ImVec2(0, em * 0.4f));
+    const float footer = ImGui::GetCursorScreenPos().y;
     ImGui::Separator();
     ImGui::Dummy(ImVec2(0, em * 0.2f));
+    const bool field = RowId(g_row) >= kRowFirstGridField;
     ImU32 col = ImGui::GetColorU32(ImGuiCol_Text);
     if (!g_iconsReady) {
-        ImGui::TextDisabled("D-pad / arrows: choose     LB / RB: tabs     A / Enter: save     B / Esc: cancel");
+        if (g_listOpen) ImGui::TextDisabled("D-pad / arrows: choose     A / Enter: select     B / Esc: cancel");
+        else if (field) ImGui::TextDisabled("D-pad / arrows: choose     X / Space: open list     LB / RB: tabs     A / Enter: save     B / Esc: cancel");
+        else ImGui::TextDisabled("D-pad / arrows: choose     LB / RB: tabs     A / Enter: save     B / Esc: cancel");
+    } else if (g_listOpen) {
+        const Prompt pad[] = {{IconDpadUpDown, -1, nullptr, "Choose"}, {IconDpadLeftRight, -1, nullptr, "Page"},
+                              {IconPadA, -1, nullptr, "Select"}, {IconPadB, -1, nullptr, "Cancel"}};
+        const Prompt keys[] = {{IconKeyUp, IconKeyDown, nullptr, "Choose"}, {IconKeyLeft, IconKeyRight, nullptr, "Page"},
+                               {IconKeyEnter, -1, nullptr, "Select"}, {-1, -1, "ESC", "Cancel"}};
+        PromptBar(g_inputDev == kDevPad ? pad : keys, 4, col);
+    } else if (field) {
+        const Prompt pad[] = {{IconDpadUpDown, IconDpadLeftRight, nullptr, "Choose"}, {IconPadX, -1, nullptr, "Open list"},
+                              {IconPadLB, IconPadRB, nullptr, "Tabs"}, {IconPadA, -1, nullptr, "Save"},
+                              {IconPadB, -1, nullptr, "Cancel"}};
+        const Prompt keys[] = {{IconKeyUp, IconKeyDown, nullptr, "Choose", IconKeyLeft, IconKeyRight}, {-1, -1, "SPACE", "Open list"},
+                               {IconKeyEnter, -1, nullptr, "Save"}, {-1, -1, "ESC", "Cancel"}};
+        PromptBar(g_inputDev == kDevPad ? pad : keys, g_inputDev == kDevPad ? 5 : 4, col);
     } else if (g_inputDev == kDevPad) {
         const Prompt ps[] = {{IconDpadUpDown, -1, nullptr, "Choose"}, {IconDpadLeftRight, -1, nullptr, "Change"},
                              {IconPadLB, IconPadRB, nullptr, "Tabs"}, {IconPadA, -1, nullptr, "Save"},
@@ -530,6 +748,7 @@ void DrawMenu() {
                              {IconKeyEnter, -1, nullptr, "Save"}, {-1, -1, "ESC", "Cancel"}};
         PromptBar(ps, 4, col);
     }
+    if (g_listOpen) DrawList(footer);
     ImGui::End();
 }
 
@@ -720,11 +939,12 @@ void LoadFonts(float em) {
             g_icons[i].uv1.x -= du * 0.9f;
         }
     }
+    io.Fonts->TexPixelsUseColors = true;  // coloured icons: the DX9 backend then swaps red and blue for its BGRA texture
     g_iconsReady = true;
 }
 
 // Edge-triggered input: keyboard (polled, only while the game window has focus) and the pad buttons.
-struct Keys { bool menuKey, up, down, left, right, enter, esc, back; };
+struct Keys { bool menuKey, up, down, left, right, enter, esc, back, space; };
 Keys g_prevKeys;
 WORD g_prevPad;
 bool g_keyWasDown[256];
@@ -756,7 +976,7 @@ void HandleInput() {
     TrackInputDevice(focused);
     auto down = [&](int vk) { return focused && (GetAsyncKeyState(vk) & 0x8000) != 0; };
     Keys k = {down(g_menuKey), down(VK_UP), down(VK_DOWN), down(VK_LEFT), down(VK_RIGHT),
-              down(VK_RETURN), down(VK_ESCAPE), down(VK_BACK)};
+              down(VK_RETURN), down(VK_ESCAPE), down(VK_BACK), down(VK_SPACE)};
     WORD pad = 0;
     for (int i = 0; i < 4; ++i) pad |= (WORD)g_padButtons[i];
     auto key = [&](bool Keys::*m) { return k.*m && !(g_prevKeys.*m); };
@@ -770,6 +990,26 @@ void HandleInput() {
         if (picker && !InputBlocked() && (key(&Keys::menuKey) || btn(kPadBack) || requested)) OpenMenu();
     } else if (!picker) {
         CloseMenu(false);
+    } else if (g_listOpen) {  // v63: the list has all the input until an entry is taken or it is closed
+        if (key(&Keys::enter) || btn(kPadA)) CloseList(true);
+        else if (key(&Keys::esc) || key(&Keys::back) || key(&Keys::menuKey) || btn(kPadB) || btn(kPadStart) || btn(kPadBack)) CloseList(false);
+        else {
+            // up / down one entry (past an end: to the other one), left / right a page; all repeat while held
+            static ULONGLONG nextRepeat;
+            int held = (k.down || (pad & kPadDown) ? 1 : 0) - (k.up || (pad & kPadUp) ? 1 : 0);
+            int heldPage = (k.right || (pad & kPadRight) ? 1 : 0) - (k.left || (pad & kPadLeft) ? 1 : 0);
+            int by = (key(&Keys::down) || btn(kPadDown) ? 1 : 0) - (key(&Keys::up) || btn(kPadUp) ? 1 : 0);
+            int page = (key(&Keys::right) || btn(kPadRight) ? 1 : 0) - (key(&Keys::left) || btn(kPadLeft) ? 1 : 0);
+            if (by || page) {
+                nextRepeat = Now() + 400;
+                MoveList(by ? by : page * kListRows, by != 0);
+            } else if ((held || heldPage) && Now() >= nextRepeat) {
+                nextRepeat = Now() + (held ? 60 : 200);
+                MoveList(held ? held : heldPage * kListRows, false);
+            }
+        }
+    } else if (key(&Keys::space) || btn(kPadX)) {
+        OpenList();  // nothing on other rows
     } else if (key(&Keys::enter) || btn(kPadA)) {
         CloseMenu(true);
     } else if (key(&Keys::esc) || key(&Keys::back) || key(&Keys::menuKey) || btn(kPadB) || btn(kPadStart) || btn(kPadBack)) {
