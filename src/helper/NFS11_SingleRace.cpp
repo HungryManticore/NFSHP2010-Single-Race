@@ -1,5 +1,7 @@
 // NFS11_SingleRace.asi - Single Race helper for the original Need for Speed Hot Pursuit (2010), NFS11.exe 1.0.5.0.
 // v10 (2026-11-26): names of the 23 Remastered-only routes (RouteNames.h, event set v3) set into empty strings.
+// v16.24 (2026-12-26): Race Settings menu: the button icons' red and blue were swapped (SR_Overlay9.cpp LoadFonts);
+//   ini [Opponents] Exclude removed.
 // v16.23 (2026-12-26, port of NFSHPR helper 62 / 63): custom grid (grid.inc, SR_Grid.h/.cpp): "Grid" in Race Settings (ini
 //   [Event] Grid=Random|Custom) and a Grid tab with drop-down lists for every AI car and its paint, saved in ini
 //   [CustomRacers] / [CustomCops]. Empty fields get a random car of the player's class.
@@ -123,7 +125,7 @@
 #include <algorithm>
 
 static const DWORD kExpectedTimestamp = 0x4DC1385A;
-static const char* kVersion = "helper 16.23";
+static const char* kVersion = "helper 16.24";
 #include "VehicleTable.h"
 #include "PaintTable.h"
 #include "SR_Grid.h"
@@ -206,8 +208,6 @@ static const char* kDefaultIni =
     "AvoidPlayerModel=0\r\n"
     "; 1 = AI racers get a random paint colour of their car (cops keep their liveries)\r\n"
     "RandomizeRacerColours=1\r\n"
-    "; vehicle ids never to pick, comma separated (ids are in the log)\r\n"
-    "Exclude=\r\n"
     "\r\n"
 
     "[Log]\r\n"
@@ -331,8 +331,6 @@ static int __cdecl Hook_SendCommandLink(lua_State* L) {
 // ---- opponents and cops (from the Remastered helper / NFSHPR Event Randomizer 1.0)
 struct OpponentSettings {
     int racers, cops, matchClass, avoidDuplicates, avoidPlayerModel, racerColours;
-    uint32_t exclude[64];
-    int excludeCount;
 };
 static OpponentSettings S;
 
@@ -346,8 +344,7 @@ static void LoadSettings() {
     // an ini from helper 1 has no [Opponents]: add it with the defaults
     if (IniString("Opponents", "RandomizeRacers", "\x01") == "\x01") {
         const char* keys[][2] = {{"RandomizeRacers", "1"}, {"RandomizeCops", "1"}, {"MatchPlayerClass", "1"},
-                                 {"AvoidDuplicates", "1"}, {"AvoidPlayerModel", "0"}, {"RandomizeRacerColours", "1"},
-                                 {"Exclude", ""}};
+                                 {"AvoidDuplicates", "1"}, {"AvoidPlayerModel", "0"}, {"RandomizeRacerColours", "1"}};
         for (auto& k : keys) WritePrivateProfileStringA("Opponents", k[0], k[1], g_ini);
         Log("ini: [Opponents] added with the defaults");
     }
@@ -357,18 +354,6 @@ static void LoadSettings() {
     s.avoidDuplicates = IniInt("Opponents", "AvoidDuplicates", 1);
     s.avoidPlayerModel = IniInt("Opponents", "AvoidPlayerModel", 0);
     s.racerColours = IniInt("Opponents", "RandomizeRacerColours", 1);
-    std::string t = IniString("Opponents", "Exclude");
-    uint32_t v = 0;
-    bool have = false;
-    for (const char* p = t.c_str();; ++p) {
-        if (*p >= '0' && *p <= '9') { v = v * 10 + (uint32_t)(*p - '0'); have = true; }
-        else {
-            if (have && s.excludeCount < 64) s.exclude[s.excludeCount++] = v;
-            v = 0;
-            have = false;
-            if (!*p) break;
-        }
-    }
     S = s;
 }
 
@@ -394,12 +379,6 @@ static const char* ClassName(const Vehicle* v) {
     return v->side == 3 ? kCopClass[v->tier] : kRacerClass[v->tier];
 }
 static const char* VName(const Vehicle* v) { return v ? v->name : "unknown"; }
-
-static bool Excluded(uint32_t id) {
-    for (int i = 0; i < S.excludeCount; ++i)
-        if (S.exclude[i] == id) return true;
-    return false;
-}
 
 struct Slot { int competitor; uint32_t original, chosen, colour; int pre; };  // colour 0 = not chosen yet; pre: index into g_pre, -1 = none
 struct EventState {
@@ -454,7 +433,7 @@ static uint32_t PickReplacement(uint32_t original, bool playerClass = false) {
     for (int pass = 0; pass < 2 && n == 0; ++pass) {  // pass 1 allows duplicates if needed
         for (int i = 0; i < kVehicleCount && n < 64; ++i) {
             const Vehicle* v = &kVehicles[i];
-            if (v->side != o->side || v->tier != tier || Excluded(v->id)) continue;
+            if (v->side != o->side || v->tier != tier) continue;
             if (S.avoidPlayerModel && p && lstrcmpA(v->name, p->name) == 0) continue;
             if (pass == 0 && S.avoidDuplicates && UsedThisEvent(v->id)) continue;
             pool[n++] = v;

@@ -939,6 +939,7 @@ void LoadFonts(float em) {
             g_icons[i].uv1.x -= du * 0.9f;
         }
     }
+    io.Fonts->TexPixelsUseColors = true;  // coloured icons: the DX9 backend then swaps red and blue for its BGRA texture
     g_iconsReady = true;
 }
 
