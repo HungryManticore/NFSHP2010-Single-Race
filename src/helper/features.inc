@@ -865,6 +865,8 @@ static int MenuKeyFromIni() {
     return v > 0 && v < 256 ? v : VK_F5;
 }
 
+#include "grid.inc"
+
 sr::Conditions SR_GetConditions() {
     Settings s = ReadEventSettings();
     sr::Conditions c = {};
@@ -885,6 +887,7 @@ sr::Conditions SR_GetConditions() {
     c.traffic = s.trafficPct < 0 ? -1 : (s.trafficPct + 50) / 100 > sr::kTrafficLevelMax ? sr::kTrafficLevelMax : (s.trafficPct + 50) / 100;
     c.menuKey = MenuKeyFromIni();
     c.fontSize = IniInt("Overlay", "FontSize", 0);
+    LoadGrid(&c, false);  // 16.23
     return c;
 }
 
@@ -909,6 +912,7 @@ void SR_SetConditions(const sr::Conditions& c) {
         if (c.traffic < 0) put("Traffic", "Density", "");
         else if (c.traffic != cur) num("Traffic", "Density", c.traffic * 100);
     }
+    SaveGrid(c);  // 16.23
     // the game thread re-reads the ini at the next launch
 }
 

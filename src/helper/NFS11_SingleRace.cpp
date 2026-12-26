@@ -1,5 +1,8 @@
 // NFS11_SingleRace.asi - Single Race helper for the original Need for Speed Hot Pursuit (2010), NFS11.exe 1.0.5.0.
 // v10 (2026-11-26): names of the 23 Remastered-only routes (RouteNames.h, event set v3) set into empty strings.
+// v16.23 (2026-12-26, port of NFSHPR helper 62 / 63): custom grid (grid.inc, SR_Grid.h/.cpp): "Grid" in Race Settings (ini
+//   [Event] Grid=Random|Custom) and a Grid tab with drop-down lists for every AI car and its paint, saved in ini
+//   [CustomRacers] / [CustomCops]. Empty fields get a random car of the player's class.
 // v16.22 (2026-12-19, port of NFSHPR helper 61): racer Hot Pursuit cop defaults tuned from tester feedback (balancing.inc
 //   kTunedCops): Cops.AggressionDelay, Unknown_4efc142b, Unknown_ce85c0ee, Unknown_60f63364 per difficulty instead of
 //   the career records' values. Keys still at the old values are updated once ([Updates] CopTuning1622=1).
@@ -120,9 +123,10 @@
 #include <algorithm>
 
 static const DWORD kExpectedTimestamp = 0x4DC1385A;
-static const char* kVersion = "helper 16.22";
+static const char* kVersion = "helper 16.23";
 #include "VehicleTable.h"
 #include "PaintTable.h"
+#include "SR_Grid.h"
 
 // ---- Lua 5.1 API inside NFS11.exe (cdecl)
 struct lua_State;
@@ -334,7 +338,9 @@ static OpponentSettings S;
 
 static int IniInt(const char* sec, const char* key, int def) { return (int)GetPrivateProfileIntA(sec, key, def, g_ini); }
 
+static void EnsureGridIni();  // grid.inc (16.23)
 static void LoadSettings() {
+    EnsureGridIni();
     OpponentSettings s;
     memset(&s, 0, sizeof(s));
     // an ini from helper 1 has no [Opponents]: add it with the defaults
@@ -395,7 +401,7 @@ static bool Excluded(uint32_t id) {
     return false;
 }
 
-struct Slot { int competitor; uint32_t original, chosen, colour; };  // colour 0 = not chosen yet
+struct Slot { int competitor; uint32_t original, chosen, colour; int pre; };  // colour 0 = not chosen yet; pre: index into g_pre, -1 = none
 struct EventState {
     int number;
     bool singleRace;
@@ -405,6 +411,13 @@ struct EventState {
     bool playerKnown;
 };
 static EventState E;
+// 16.23: the cars written into the record at the event start: side (GridSide), list index, and the custom grid's choice
+// (car 0 = a random pick). g_reserved: the custom cars, for the random picks' duplicate check.
+struct PreCar { uint32_t chosen; int side, index; GridCar grid; };
+static PreCar g_pre[32];
+static int g_nPre;
+static uint32_t g_reserved[2 * kGridSlots];
+static int g_nReserved;
 
 // The player's car: GetSelectedVehicleId called on the current Lua state (clears the stack).
 static void LearnPlayerCar(lua_State* L) {
@@ -423,16 +436,19 @@ static void LearnPlayerCar(lua_State* L) {
 static bool UsedThisEvent(uint32_t id) {
     for (int i = 0; i < E.slotCount; ++i)
         if (E.slots[i].chosen == id) return true;
+    for (int i = 0; i < g_nReserved; ++i)
+        if (g_reserved[i] == id) return true;
     return false;
 }
 
-static uint32_t PickReplacement(uint32_t original) {
+// playerClass (16.23, an empty custom grid field): a car of the player's class whatever [Opponents] says.
+static uint32_t PickReplacement(uint32_t original, bool playerClass = false) {
     const Vehicle* o = FindVehicle(original);
     if (!o) return original;  // traffic / unknown vehicle: leave it
-    if (o->side == 2 && !S.racers) return original;
-    if (o->side == 3 && !S.cops) return original;
+    if (o->side == 2 && !S.racers && !playerClass) return original;
+    if (o->side == 3 && !S.cops && !playerClass) return original;
     const Vehicle* p = E.playerKnown ? FindVehicle(E.playerId) : nullptr;
-    int tier = (S.matchClass && p) ? p->tier : o->tier;
+    int tier = ((S.matchClass || playerClass) && p) ? p->tier : o->tier;
     const Vehicle* pool[64];
     int n = 0;
     for (int pass = 0; pass < 2 && n == 0; ++pass) {  // pass 1 allows duplicates if needed
@@ -462,6 +478,7 @@ static void DeployPollPatch(lua_State* L, bool fast);
 static int __cdecl Hook_StopTraffic(lua_State* L) {
     ++E.number;
     E.slotCount = 0;
+    g_nPre = g_nReserved = 0;
     E.playerKnown = false;
     E.playerId = 0;
     LONG m = g_srMode;
@@ -486,6 +503,23 @@ static int __cdecl Hook_StopTraffic(lua_State* L) {
     return g_origStopTraffic(L);
 }
 
+// 16.23: which g_pre entry a competitor drives. Racers are competitors 1..R in list order; a cop is list entry
+// (c - 1) % cop count (as in Remastered). Checked against the car; -1 = not found.
+static int PreOf(int competitor, uint32_t vehicle) {
+    int count[kGridSideCount] = {};
+    for (int i = 0; i < g_nPre; ++i) ++count[g_pre[i].side];
+    if (competitor < 1) return -1;
+    int side = competitor <= count[kGridRacers] ? kGridRacers : kGridCops;
+    int index = side == kGridRacers ? competitor - 1 : count[kGridCops] ? (competitor - 1) % count[kGridCops] : -1;
+    int byCar = -1;
+    for (int i = 0; i < g_nPre; ++i) {
+        if (g_pre[i].chosen != vehicle || g_pre[i].side != side) continue;
+        if (g_pre[i].index == index) return i;
+        if (byCar < 0) byCar = i;
+    }
+    return byCar;
+}
+
 // GetOpponentVehicleId(competitor_index) -> vehicle id
 static int __cdecl Hook_GetOpponentVehicleId(lua_State* L) {
     int competitor = (lua_gettop(L) >= 1 && lua_type(L, 1) == LUA_TNUMBER) ? (int)lua_tonumber(L, 1) : -1;
@@ -495,7 +529,7 @@ static int __cdecl Hook_GetOpponentVehicleId(lua_State* L) {
     if (g_prePicked) {  // the record already has this event's pick: just remember the competitor's car (colours)
         for (int i = 0; i < E.slotCount; ++i)
             if (E.slots[i].competitor == competitor && E.slots[i].chosen == original) return n;
-        if (E.slotCount < 64) E.slots[E.slotCount++] = Slot{competitor, original, original, 0};
+        if (E.slotCount < 64) E.slots[E.slotCount++] = Slot{competitor, original, original, 0, PreOf(competitor, original)};
         const Vehicle* c = FindVehicle(original);
         Log("competitor %d: %u %s [%s] (picked at the event start)", competitor, original, VName(c), ClassName(c));
         return n;
@@ -512,7 +546,7 @@ static int __cdecl Hook_GetOpponentVehicleId(lua_State* L) {
     }
     LearnPlayerCar(L);  // clears the stack
     uint32_t chosen = PickReplacement(original);
-    if (E.slotCount < 64) E.slots[E.slotCount++] = Slot{competitor, original, chosen, 0};
+    if (E.slotCount < 64) E.slots[E.slotCount++] = Slot{competitor, original, chosen, 0, -1};
     const Vehicle* o = FindVehicle(original);
     const Vehicle* c = FindVehicle(chosen);
     Log("competitor %d: %u %s [%s] -> %u %s [%s]", competitor, original, VName(o), ClassName(o), chosen, VName(c),
@@ -546,14 +580,27 @@ static uint32_t PickColour(const PaintList* pl, int self) {
 static int __cdecl Hook_GetOpponentColourId(lua_State* L) {
     int competitor = (lua_gettop(L) >= 1 && lua_type(L, 1) == LUA_TNUMBER) ? (int)lua_tonumber(L, 1) : -1;
     int n = g_origGetOpponentColourId(L);
-    if (!E.singleRace || !S.racerColours || n < 1 || lua_type(L, -1) != LUA_TNUMBER || competitor < 0) return n;
+    if (!E.singleRace || n < 1 || lua_type(L, -1) != LUA_TNUMBER || competitor < 0) return n;
     int self = -1;
     for (int i = E.slotCount - 1; i >= 0; --i)  // the latest car of this competitor
         if (E.slots[i].competitor == competitor) { self = i; break; }
     if (self < 0) return n;
     Slot& sl = E.slots[self];
     const Vehicle* v = FindVehicle(sl.chosen);
-    if (!v || v->side != 2) return n;  // cops keep their liveries
+    if (v && sl.pre >= 0 && g_pre[sl.pre].grid.car == sl.chosen) {  // 16.23: the custom grid's paint
+        const GridCar& g = g_pre[sl.pre].grid;
+        if (v->side == 3 && Grid_PaintCount(g.car) < 2) return n;  // one livery: the game's own handling
+        if (!sl.colour) {
+            char f[32];
+            sl.colour = g.colour;
+            Log("competitor %d: colour %u -> %u (custom grid: %s, %s)", competitor, (uint32_t)lua_tonumber(L, -1), sl.colour,
+                VName(v), Grid_FinishName(g, f, sizeof f));
+        }
+        lua_settop(L, 0);
+        lua_pushnumber(L, (double)sl.colour);
+        return 1;
+    }
+    if (!S.racerColours || !v || v->side != 2) return n;  // cops keep their liveries
     if (!sl.colour) {
         const PaintList* pl = FindPaints(sl.chosen);
         if (!pl || pl->count == 0) return n;

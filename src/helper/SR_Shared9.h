@@ -4,6 +4,7 @@
 #pragma once
 #include <windows.h>
 #include <stdint.h>
+#include "SR_Grid.h"
 
 namespace sr {
 enum EventMode { kModeRace, kModeHotPursuit, kModeCopPursuit, kEventModeCount };
@@ -27,6 +28,8 @@ struct Conditions {
     int trafficPct;  // ini [Traffic] Density as read (-1 = empty)
     int menuKey;   // ini [Overlay] Key (default F5)
     int fontSize;  // ini [Overlay] FontSize, 0 = automatic
+    int grid;      // ini [Event] Grid: GridMode (16.23)
+    GridCar gridCars[kGridSideCount][kGridSlots];  // ini [CustomRacers] / [CustomCops]; used up to the AI count
 };
 }  // namespace sr
 

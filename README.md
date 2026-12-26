@@ -13,6 +13,9 @@ Weather can be Dry, Wet, Rain, Storm or Storm + Rain. Storm is thunder and light
 - On Hard, wrecked cops come back after 45 s (it was 90 s, which left Hard with fewer cops than Medium after a couple of takedowns). An ini that still has the old 90 is updated once.
 - A cop that the game keeps moving back and forth between two far-off spots is put back on the race line behind you.
 
+# Custom grid (helper 16.23+)
+Set **Grid** to Custom in Race Settings, then choose the car and colour of every AI racer and cop in the **Grid** tab: X / Space opens the list of a field, A / Enter takes the highlighted entry and B / Esc closes the list. Cars of any class can be mixed; a field left on Random gets a random car of your class. The choices are saved in `scripts\NFS11_SingleRace.ini` under `[CustomRacers]` and `[CustomCops]`. Premade wraps are Remastered only.
+
 # Known issues
 Does not work with NFSHP2010: Frame Rate Unlocker by XeroAbsolute - game crashes to desktop when a race is started.
 

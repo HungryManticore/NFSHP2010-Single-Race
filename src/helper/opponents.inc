@@ -46,6 +46,11 @@ static void LearnPlayerCarNoLua() {
 
 static void PickOpponentsAtStart(lua_State* L) {
     g_prePicked = false;
+    g_nPre = g_nReserved = 0;
+    static sr::Conditions grid;  // 16.23: only grid and gridCars are read
+    LoadGrid(&grid, true);
+    const bool custom = grid.grid == kGridCustom;
+    Log("opponents: grid %s", kGridNames[grid.grid]);
     uint32_t id = 0;
     uint8_t* d = CurrentEventData(&id);
     if (!d || id != (uint32_t)g_srEventId) {
@@ -66,7 +71,12 @@ static void PickOpponentsAtStart(lua_State* L) {
         lua_settop(L, top);
     }
     static const char* kList[] = {"racer", "cop"};
-    const uint32_t lists[2] = {kFRacers, kFCops};
+    const uint32_t lists[2] = {kFRacers, kFCops};  // in GridSide order
+    for (int li = 0; custom && li < 2; ++li) {     // the random picks avoid the custom cars of both sides
+        uint32_t cnt = *(uint32_t*)(d + lists[li] + 4);
+        for (uint32_t k = 0; k < cnt && k < (uint32_t)kGridSlots; ++k)
+            if (grid.gridCars[li][k].car) g_reserved[g_nReserved++] = grid.gridCars[li][k].car;
+    }
     int written = 0;
     for (int li = 0; li < 2; ++li) {
         uint32_t ap = *(uint32_t*)(d + lists[li]), cnt = *(uint32_t*)(d + lists[li] + 4);
@@ -76,18 +86,24 @@ static void PickOpponentsAtStart(lua_State* L) {
             uint32_t* slot = OppVehicleSlot(inst);
             if (!slot) break;
             uint32_t orig = OriginalCarOf(inst, *slot);
-            uint32_t chosen = PickReplacement(orig);
-            if (E.playerKnown && chosen == E.playerId && chosen != orig) {
-                for (int t = 0; t < 8 && chosen == E.playerId; ++t) chosen = PickReplacement(orig);
+            GridCar g = custom && k < (uint32_t)kGridSlots ? grid.gridCars[li][k] : GridCar{0, 0, 0};
+            uint32_t chosen = g.car ? g.car : PickReplacement(orig, custom);
+            if (!g.car && E.playerKnown && chosen == E.playerId && (custom || chosen != orig)) {
+                for (int t = 0; t < 32 && chosen == E.playerId; ++t) chosen = PickReplacement(orig, custom);
                 if (chosen == E.playerId) chosen = orig;
             }
             *slot = chosen;
-            if (E.slotCount < 64) E.slots[E.slotCount++] = Slot{-100 - (int)written, orig, chosen, 0};  // for AvoidDuplicates
+            if (E.slotCount < 64) E.slots[E.slotCount++] = Slot{-100 - (int)written, orig, chosen, 0, -1};  // for AvoidDuplicates
+            if (g_nPre < 32) g_pre[g_nPre++] = PreCar{chosen, li, (int)k, g};
             ++written;
             const Vehicle* o = FindVehicle(orig);
             const Vehicle* c = FindVehicle(chosen);
             Log("opponents: %s %u: %u %s [%s] -> %u %s [%s]", kList[li], k, orig, VName(o), ClassName(o), chosen, VName(c),
                 ClassName(c));
+            if (g.car) {
+                char f[32];
+                Log("custom grid: %s %u: %s, %s", kList[li], k + 1, VName(c), Grid_FinishName(g, f, sizeof f));
+            }
         }
     }
     g_prePicked = written > 0;
