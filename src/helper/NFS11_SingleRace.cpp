@@ -1,5 +1,6 @@
 // NFS11_SingleRace.asi - Single Race helper for the original Need for Speed Hot Pursuit (2010), NFS11.exe 1.0.5.0.
 // v10 (2026-11-26): names of the 23 Remastered-only routes (RouteNames.h, event set v3) set into empty strings.
+// v16.26 (2026-12-28): Custom weapons go up to 9 charges each (was 5), in Race Settings and the ini.
 // v16.25 (2026-12-28, port of NFSHPR helpers 65 / 66): Time of day and Weather can be Random: a new value at every launch,
 //   shown on the loading screen; a restart keeps it. Time progression is Off / Slow / Normal / Fast (ini On = Normal):
 //   0 / 2 / 6 / 12 hours after the chosen start time, spread over the race's expected length (route length at 60 m/s).
@@ -128,7 +129,7 @@
 #include <algorithm>
 
 static const DWORD kExpectedTimestamp = 0x4DC1385A;
-static const char* kVersion = "helper 16.25";
+static const char* kVersion = "helper 16.26";
 #include "VehicleTable.h"
 #include "PaintTable.h"
 #include "SR_Grid.h"
