@@ -15,7 +15,7 @@ enum TimeProgression { kProgressOff, kProgressSlow, kProgressNormal, kProgressFa
 enum WeaponsMode { kWeaponsClassic, kWeaponsCustom, kWeaponsModeCount };
 enum Difficulty { kEasy, kMedium, kHard, kDifficultyCount };
 enum Weapon { kRacerSpikeStrip, kRacerEMP, kJammer, kTurbo, kCopSpikeStrip, kCopEMP, kRoadBlock, kHelicopter, kWeaponCount };
-const int kMaxCharges = 5;
+const int kMaxCharges = 9;  // 16.26 (was 5)
 const int kWeaponLevelMin = 1, kWeaponLevelMax = 3;
 const int kMaxAI = 7, kRaceRacersMin = 1, kRaceRacersMax = 7, kHpMin = 1, kHpRacersMax = 6, kHpCopsMax = 6;
 const int kCopRacersMin = 1, kCopRacersMax = 7;

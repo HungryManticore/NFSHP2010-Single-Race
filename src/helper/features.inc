@@ -16,7 +16,7 @@ static const char* kProgressNames[kProgressCount] = {"Off", "Slow", "Normal", "F
 // moves (finish = start exactly has no stop).
 static const double kProgressHours[kProgressCount] = {0.001, 2.0, 6.0, 12.0};
 static const char* kDifficultyNames[kDifficultyCount] = {"Easy", "Medium", "Hard"};
-static const int kWeaponCount = 8, kMaxCharges = 5;
+static const int kWeaponCount = 8, kMaxCharges = 9;
 static const char* kWeaponKeys[kWeaponCount] = {"RacerSpikeStrip", "RacerEMP", "Jammer", "Turbo",
                                                 "CopSpikeStrip", "CopEMP", "RoadBlock", "Helicopter"};
 static const int kClassicCharges[kWeaponCount] = {0, 0, 0, 0, 3, 0, 3, 2};
