@@ -1,13 +1,20 @@
 
 // ===================================================================== v5: event settings (ini, same keys as Remastered)
-enum TimeOfDay { kDawn, kMorning, kNoon, kAfternoon, kSunset, kNight, kTimeCount };
-enum Weather { kDry, kWet, kRain, kStorm, kStormRain, kWeatherCount };  // 16.20: Storm = no rain, Storm + Rain
+// 16.25: Random is a choice of the ini and the menu only (one past the real values): LoadEventSettings puts the value
+// rolled at the launch into g_set, so everything in an event sees real values. The picker reads the raw choice.
+enum TimeOfDay { kDawn, kMorning, kNoon, kAfternoon, kSunset, kNight, kTimeCount, kTimeRandom = kTimeCount, kTimeChoiceCount };
+enum Weather { kDry, kWet, kRain, kStorm, kStormRain, kWeatherCount, kWeatherRandom = kWeatherCount, kWeatherChoiceCount };  // 16.20: Storm = no rain, Storm + Rain
+enum TimeProgression { kProgressOff, kProgressSlow, kProgressNormal, kProgressFast, kProgressCount };  // 16.25: +0 / 2 / 6 / 12 h
 enum WeaponsMode { kWeaponsClassic, kWeaponsCustom };
 enum Difficulty { kEasy, kMedium, kHard, kDifficultyCount };
-static const char* kTimeNames[kTimeCount] = {"Dawn", "Morning", "Noon", "Afternoon", "Sunset", "Night"};
+static const char* kTimeNames[kTimeChoiceCount] = {"Dawn", "Morning", "Noon", "Afternoon", "Sunset", "Night", "Random"};
 static const float kTimeHours[kTimeCount] = {6.0f, 9.0f, 12.0f, 15.5f, 19.5f, 23.0f};
-static const char* kWeatherNames[kWeatherCount] = {"Dry", "Wet", "Rain", "Storm", "Storm+Rain"};
-static const char* kWeatherLabels[kWeatherCount] = {"Dry", "Wet roads", "Rain", "Storm", "Storm + Rain"};
+static const char* kWeatherNames[kWeatherChoiceCount] = {"Dry", "Wet", "Rain", "Storm", "Storm+Rain", "Random"};
+static const char* kWeatherLabels[kWeatherChoiceCount] = {"Dry", "Wet roads", "Rain", "Storm", "Storm + Rain", "Random"};
+static const char* kProgressNames[kProgressCount] = {"Off", "Slow", "Normal", "Fast"};
+// Hours that pass during a race (as NFSHPR helper 66). Off: the finish is a moment after the start, so the clock barely
+// moves (finish = start exactly has no stop).
+static const double kProgressHours[kProgressCount] = {0.001, 2.0, 6.0, 12.0};
 static const char* kDifficultyNames[kDifficultyCount] = {"Easy", "Medium", "Hard"};
 static const int kWeaponCount = 8, kMaxCharges = 5;
 static const char* kWeaponKeys[kWeaponCount] = {"RacerSpikeStrip", "RacerEMP", "Jammer", "Turbo",
@@ -40,7 +47,7 @@ static Settings ReadEventSettings() {
     EnsureKey("Event", "Difficulty", "Medium");
     EnsureKey("Conditions", "TimeOfDay", "Noon");
     EnsureKey("Conditions", "Weather", "Dry");
-    EnsureKey("Conditions", "TimeProgression", "On");
+    EnsureKey("Conditions", "TimeProgression", "Normal");
     EnsureKey("Conditions", "RainEverywhere", "1");  // 16.20 (rain.inc)
     EnsureKey("Race", "Racers", "7");
     EnsureKey("HotPursuit", "Racers", "3");
@@ -58,12 +65,13 @@ static Settings ReadEventSettings() {
     for (int w = 0; w < kWeaponCount; ++w) EnsureKey("Weapons", kWeaponKeys[w], std::to_string(kDefaultCharges[w]).c_str());
     Settings s;
     s.difficulty = NameIndexA(IniString("Event", "Difficulty", "Medium"), kDifficultyNames, kDifficultyCount, kMedium);
-    s.time = NameIndexA(IniString("Conditions", "TimeOfDay", "Noon"), kTimeNames, kTimeCount, kNoon);
+    s.time = NameIndexA(IniString("Conditions", "TimeOfDay", "Noon"), kTimeNames, kTimeChoiceCount, kNoon);
     std::string wn = IniString("Conditions", "Weather", "Dry");
-    s.weather = NameIndexA(wn, kWeatherNames, kWeatherCount, kDry);
+    s.weather = NameIndexA(wn, kWeatherNames, kWeatherChoiceCount, kDry);
     if (!_stricmp(wn.c_str(), "StormRain") || !_stricmp(wn.c_str(), "Storm + Rain")) s.weather = kStormRain;
-    std::string tp = IniString("Conditions", "TimeProgression", "On");
-    s.timeProgression = !(!_stricmp(tp.c_str(), "Off") || tp == "0" || !_stricmp(tp.c_str(), "false"));
+    std::string tp = IniString("Conditions", "TimeProgression", "Normal");
+    s.timeProgression = NameIndexA(tp, kProgressNames, kProgressCount, kProgressNormal);  // On (16.24 and earlier) = Normal
+    if (tp == "0" || !_stricmp(tp.c_str(), "false")) s.timeProgression = kProgressOff;
     s.raceRacers = Clamp(IniInt("Race", "Racers", 7), 1, 7);
     s.hpRacers = Clamp(IniInt("HotPursuit", "Racers", 3), 1, 6);
     s.hpCops = Clamp(IniInt("HotPursuit", "Cops", 4), 1, 6);
@@ -110,7 +118,21 @@ static Settings ReadEventSettings() {
     return s;
 }
 static void LoadDifficultyTables();
-static void LoadEventSettings() { g_set = ReadEventSettings(); LoadDifficultyTables(); }
+// 16.25: what Random stands for in the launched event: rolled at every launch from the picker, before the conditions are
+// written into the records (loading screen). A restart is no launch: it keeps the roll.
+static int g_rolledTime = kNoon, g_rolledWeather = kDry;
+static void RollConditions() {
+    g_rolledTime = (int)RandBelow(kTimeCount);
+    g_rolledWeather = (int)RandBelow(kWeatherCount);
+}
+static void LoadEventSettings() {
+    Settings s = ReadEventSettings();
+    if (s.time == kTimeRandom) s.time = g_rolledTime;
+    if (s.weather == kWeatherRandom) s.weather = g_rolledWeather;
+    g_set = s;
+    LoadDifficultyTables();
+}
+static bool g_recordsRolled;  // the records hold a launched event's conditions: the picker leaves them until it is shown again
 
 // ---- difficulty presets (HP2010 career events; balancing ids from BALANCINGDATA, padded to 7 entries where needed)
 // 16.7: every value is read from the ini at each launch ([Difficulty.Race|HotPursuit|CopHotPursuit|Weapons.<Easy|
@@ -437,7 +459,7 @@ static void ApplyEventSettings(const char* where) {
     LoadEventSettings();
     const Settings& s = g_set;
     LONG m = g_srMode;
-    if (atLaunch) WriteConditions(s, "launch");
+    if (atLaunch) { WriteConditions(s, "launch"); g_recordsRolled = true; }
     // list capacities: as the event record had them first (the counts below change the list lengths)
     ListCap* c = nullptr;
     for (int i = 0; i < g_nCaps; ++i)
@@ -636,6 +658,16 @@ static double WrapHour(double h) {
     while (h < 0.0) h += 24.0;
     return h;
 }
+// Time progression: the game runs the clock from start to finish over the cycle (minutes; native 0x53CD50: rate =
+// (finish - start, + 24 h if not positive) / cycle, no rate for cycle 0) and stops it at the finish (0x62D0B5). The cycle
+// is the race's expected length, so the clock arrives with the player: 60 m/s from the event's load to the finish (the
+// user's races: about 45-64 m/s, mostly 55-62). Route length unknown: the event's own cycle.
+static const double kClockMetresPerSecond = 60.0, kClockMinutesDefault = 5.0;
+static double ClockMinutes(double routeMetres, double eventCycle) {
+    if (routeMetres > 1000.0) return routeMetres / kClockMetresPerSecond / 60.0;
+    return eventCycle > 0.0 ? eventCycle : kClockMinutesDefault;
+}
+static float RouteMetres(LONG ev);  // parked_cops.inc
 // SetTimeOfDay(start, finish, cycle, isWet, isRain, isThunder, isAlternativeWeather, overrideSun, sunDir)
 static volatile DWORD g_rainLuaThread;  // 16.20: the thread that runs the Lua natives (rain.inc ticks only there)
 static int __cdecl Hook_SetTimeOfDay(lua_State* L) {
@@ -645,14 +677,18 @@ static int __cdecl Hook_SetTimeOfDay(lua_State* L) {
     int top = lua_gettop(L);
     double oldStart = 0, oldFinish = 0;
     if (top >= 2 && SlotType(ArgSlot(L, 1)) == LUA_TNUMBER) {
-        double start = oldStart = *(double*)ArgSlot(L, 1);
+        oldStart = *(double*)ArgSlot(L, 1);
         bool fin = SlotType(ArgSlot(L, 2)) == LUA_TNUMBER;
         if (fin) oldFinish = *(double*)ArgSlot(L, 2);
-        double span = fin ? oldFinish - start : 0.0;
         double ns = WrapHour(kTimeHours[s.time]);
         *(double*)ArgSlot(L, 1) = ns;
-        if (!s.timeProgression) span = 0.001;
-        if (fin) *(double*)ArgSlot(L, 2) = WrapHour(ns + span);
+        double finish = WrapHour(ns + kProgressHours[s.timeProgression]);
+        if (fin) *(double*)ArgSlot(L, 2) = finish;
+        if (fin && s.timeProgression != kProgressOff && top >= 3 && SlotType(ArgSlot(L, 3)) == LUA_TNUMBER) {
+            double metres = RouteMetres(g_srEventId), cycle = ClockMinutes(metres, *(double*)ArgSlot(L, 3));
+            *(double*)ArgSlot(L, 3) = cycle;
+            Log("conditions: the clock goes from %.2f to %.2f h in %.2f min (route %.0f m)", ns, finish, cycle, metres);
+        }
         if (top >= 8) SetFlagArg(L, 8, false);  // drop the event's fixed sun direction
     }
     if (top >= 6) {
@@ -662,7 +698,7 @@ static int __cdecl Hook_SetTimeOfDay(lua_State* L) {
         SetFlagArg(L, 6, s.weather == kStorm || s.weather == kStormRain);
     }
     Log("conditions: %s, %s, time progression %s (event %.2f -> %.2f h)", kTimeNames[s.time], kWeatherLabels[s.weather],
-        s.timeProgression ? "on" : "off", oldStart, oldFinish);
+        kProgressNames[s.timeProgression], oldStart, oldFinish);
     return g_origSetTimeOfDay(L);
 }
 
@@ -817,10 +853,15 @@ static lua_CFunction g_origSwitchLayoutSet, g_origOverrideDefaultPage;
 static const NativeReg kSwitchLayoutSet = {"SwitchLayoutSet", 0x79C360, 0x7A09FE};
 static const NativeReg kOverrideDefaultPage = {"OverrideDefaultPageForContext", 0x79BA90, 0x7A057A};
 
+static int g_writtenSig = -1;  // the conditions the picker wrote into the event records last (conditions.inc)
 static void LogPickerChange() {
     static int last = -1;
     int v = SR_PickerVisible();
-    if (v != last) { last = v; Log("picker %s (layout %ld, wall %ld)", v ? "shown" : "hidden", (long)g_layoutSet, (long)g_offlinePageIsWall); }
+    if (v != last) {
+        last = v;
+        if (v) { g_writtenSig = -1; g_recordsRolled = false; }  // 16.25: back from an event: show the choice again, not the roll
+        Log("picker %s (layout %ld, wall %ld)", v ? "shown" : "hidden", (long)g_layoutSet, (long)g_offlinePageIsWall);
+    }
 }
 static int __cdecl Hook_SwitchLayoutSet(lua_State* L) {
     if (lua_gettop(L) >= 1 && lua_type(L, 1) == LUA_TNUMBER) {
@@ -896,9 +937,9 @@ void SR_SetConditions(const sr::Conditions& c) {
     auto num = [&](const char* sec, const char* key, int v) { put(sec, key, std::to_string(v).c_str()); };
     put("Event", "Mode", kModeIni[Clamp(c.eventMode, 0, 2)]);
     put("Event", "Difficulty", kDifficultyNames[Clamp(c.difficulty, 0, kDifficultyCount - 1)]);
-    put("Conditions", "TimeOfDay", kTimeNames[Clamp(c.time, 0, kTimeCount - 1)]);
-    put("Conditions", "Weather", kWeatherNames[Clamp(c.weather, 0, kWeatherCount - 1)]);
-    put("Conditions", "TimeProgression", c.timeProgression ? "On" : "Off");
+    put("Conditions", "TimeOfDay", kTimeNames[Clamp(c.time, 0, kTimeChoiceCount - 1)]);
+    put("Conditions", "Weather", kWeatherNames[Clamp(c.weather, 0, kWeatherChoiceCount - 1)]);
+    put("Conditions", "TimeProgression", kProgressNames[Clamp(c.timeProgression, 0, kProgressCount - 1)]);
     num("Race", "Racers", c.raceRacers);
     num("HotPursuit", "Racers", c.hpRacers);
     num("HotPursuit", "Cops", c.hpCops);

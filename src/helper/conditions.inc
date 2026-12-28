@@ -6,9 +6,11 @@
 //   IsAlternativeWeather 6710cff0 +0x135, IsRainActive cfa2d288 +0x136, IsThunderActive 0361ec56 +0x137,
 //   IsWet d4efa547 +0x138, OverrideSunDirection 0b76aef0 +0x13A (u8), WeatherIcons 0194dacf +0x12C (2 x icon id).
 // The helper writes the Race Settings conditions into all Single Race records (2100000..2499999) whenever they change,
-// so everything shows what the race will have. The finish time keeps each event's own span (progression on).
+// so everything shows what the race will have. The finish time is the start plus the Time progression hours (16.25).
+// Random (16.25): at the launch the records get the rolled values; on the picker a random weather shows no icon, and a
+// random time of day leaves out the sun / moon.
 // Icon ids (from the career events): sun 823036, moon 823039, rain 823038, wet roads 829342, storm 829344.
-struct SrRecord { uint8_t* d; float span; };
+struct SrRecord { uint8_t* d; };
 static SrRecord g_srRecords[400];
 static int g_nSrRecords = -1;  // -1 = not scanned yet
 static const uint32_t kFTod = 0x120, kFFinish = 0x70, kFAlt = 0x135, kFRain = 0x136, kFThunder = 0x137, kFWet = 0x138,
@@ -40,9 +42,7 @@ static void ScanSrRecords() {
                     if (P < (uint32_t)p || *(uint32_t*)(P + 8) != P + 0x20 || !Readable((void*)(P + 0x20), 0x140)) continue;
                     if (n < 400) {
                         uint8_t* d = (uint8_t*)(P + 0x20);
-                        float span = *(float*)(d + kFFinish) - *(float*)(d + kFTod);
-                        if (span < 0) span += 24.0f;
-                        g_srRecords[n++] = {d, span};
+                        g_srRecords[n++] = {d};
                     }
                 }
                 if (len < sizeof buf) break;
@@ -56,22 +56,23 @@ static void ScanSrRecords() {
 
 static void WriteConditions(const Settings& s, const char* why) {
     if (g_nSrRecords < 0) ScanSrRecords();
-    float start = kTimeHours[s.time];
+    float start = kTimeHours[s.time == kTimeRandom ? (int)kNoon : s.time];
+    float fin = (float)WrapHour(start + kProgressHours[s.timeProgression]);
     bool night = start >= 21.0f || start < 4.0f;
     uint32_t tod = night ? kIconMoon : kIconSun;
+    if (s.time == kTimeRandom) tod = 0;
     uint32_t i1 = tod, i2 = 0;
     if (s.weather == kWet) { i1 = kIconWet; i2 = tod; }
     else if (s.weather == kRain) { i1 = kIconRain; i2 = night ? kIconMoon : 0; }
     else if (s.weather == kStorm || s.weather == kStormRain) { i1 = kIconStorm; i2 = night ? kIconMoon : 0; }
+    if (s.weather == kWeatherRandom) i1 = i2 = 0;  // a sun or moon alone would mean dry
     int w = 0;
     for (int i = 0; i < g_nSrRecords; ++i) {
         uint8_t* d = g_srRecords[i].d;
         if (!Readable(d, 0x140)) continue;
-        float fin = start + (s.timeProgression ? g_srRecords[i].span : 0.001f);
-        if (fin >= 24.0f) fin -= 24.0f;
         *(float*)(d + kFTod) = start;
         *(float*)(d + kFFinish) = fin;
-        d[kFWet] = s.weather != kDry;
+        d[kFWet] = s.weather != kDry && s.weather != kWeatherRandom;
         d[kFRain] = s.weather == kRain || s.weather == kStormRain;  // 16.20: Storm = no rain
         d[kFThunder] = s.weather == kStorm || s.weather == kStormRain;
         d[kFAlt] = s.weather == kRain || s.weather == kStorm || s.weather == kStormRain;
@@ -81,14 +82,13 @@ static void WriteConditions(const Settings& s, const char* why) {
         ++w;
     }
     Log("conditions (%s): %s, %s, time progression %s written into %d records (icons %u / %u)", why, kTimeNames[s.time],
-        kWeatherLabels[s.weather], s.timeProgression ? "on" : "off", w, i1, i2);
+        kWeatherLabels[s.weather], kProgressNames[s.timeProgression], w, i1, i2);
 }
 
 // ---- the picker's info box text (SR.Summary) and keeping the records in step with the ini
 static Settings g_pickerSet;
 static int g_pickerMode = -1;
 static DWORD g_pickerReadAt;
-static int g_writtenSig = -1;
 static char g_summary[512];
 
 static void RefreshPickerSettings(bool force) {
@@ -99,7 +99,7 @@ static void RefreshPickerSettings(bool force) {
     g_pickerMode = (int)ReadMode();
     const Settings& s = g_pickerSet;
     int sig = s.time * 100 + s.weather * 10 + s.timeProgression;
-    if (sig != g_writtenSig) {
+    if (sig != g_writtenSig && !g_recordsRolled) {
         g_writtenSig = sig;
         WriteConditions(s, "picker");
     }

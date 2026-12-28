@@ -34,9 +34,10 @@ const GUID kGUID_SysKeyboard = {0x6F1D2B61, 0xD5A0, 0x11CF, {0xBF, 0xC7, 0x44, 0
 // menu texts (as in Remastered)
 const char* const kEventModeNames[kEventModeCount] = {"Race", "HotPursuit", "CopHotPursuit"};
 const char* const kEventModeLabels[kEventModeCount] = {"Race", "Hot Pursuit (Racer)", "Hot Pursuit (Cop)"};
-const char* const kTimeNames[kTimeCount] = {"Dawn", "Morning", "Noon", "Afternoon", "Sunset", "Night"};
-const char* const kWeatherNames[kWeatherCount] = {"Dry", "Wet", "Rain", "Storm", "Storm+Rain"};
-const char* const kWeatherLabels[kWeatherCount] = {"Dry", "Wet roads", "Rain", "Storm", "Storm + Rain"};
+const char* const kTimeNames[kTimeChoiceCount] = {"Dawn", "Morning", "Noon", "Afternoon", "Sunset", "Night", "Random"};
+const char* const kWeatherNames[kWeatherChoiceCount] = {"Dry", "Wet", "Rain", "Storm", "Storm+Rain", "Random"};
+const char* const kWeatherLabels[kWeatherChoiceCount] = {"Dry", "Wet roads", "Rain", "Storm", "Storm + Rain", "Random"};
+const char* const kProgressNames[kProgressCount] = {"Off", "Slow", "Normal", "Fast"};
 const char* const kWeaponsModeNames[kWeaponsModeCount] = {"Classic", "Custom"};
 const char* const kWeaponLabels[kWeaponCount] = {"Spike Strip", "EMP", "Jammer", "Turbo", "Spike Strip", "EMP", "Roadblock", "Helicopter"};
 const int kClassicCharges[kWeaponCount] = {0, 0, 0, 0, 3, 0, 3, 2};
@@ -238,7 +239,7 @@ void CloseMenu(bool save) {
     Conditions c = SR_GetConditions();
     SR_Log("conditions menu %s: %s, %s, %s (time progression %s), %s, weapons %s level %d (racers %d %d %d %d, cops %d %d %d %d), AI: race %d racers, "
            "hot pursuit %d racers + %d cops (%d parked), cop hot pursuit %d racers", save ? "saved" : "cancelled",
-           kEventModeNames[c.eventMode], kDifficultyNames[c.difficulty], kTimeNames[c.time], c.timeProgression ? "on" : "off", kWeatherNames[c.weather], kWeaponsModeNames[c.weaponsMode], c.weaponLevel, c.charges[0], c.charges[1],
+           kEventModeNames[c.eventMode], kDifficultyNames[c.difficulty], kTimeNames[c.time], kProgressNames[c.timeProgression], kWeatherNames[c.weather], kWeaponsModeNames[c.weaponsMode], c.weaponLevel, c.charges[0], c.charges[1],
            c.charges[2], c.charges[3], c.charges[4], c.charges[5], c.charges[6], c.charges[7], c.raceRacers, c.hpRacers, c.hpCops,
            c.hpParked, c.copRacers);
     if (save) SR_Log("conditions menu saved: grid %s", kGridModeNames[c.grid]);
@@ -347,9 +348,9 @@ void Step(int dir) {
     if (id == kRowTabs) SwitchTab(dir);
     else if (id == kRowMode) M.eventMode = (M.eventMode + dir + kEventModeCount) % kEventModeCount;
     else if (id == kRowDifficulty) M.difficulty = (M.difficulty + dir + kDifficultyCount) % kDifficultyCount;
-    else if (id == kRowTime) M.time = (M.time + dir + kTimeCount) % kTimeCount;
-    else if (id == kRowTimeProgression) M.timeProgression = !M.timeProgression;
-    else if (id == kRowWeather) M.weather = (M.weather + dir + kWeatherCount) % kWeatherCount;
+    else if (id == kRowTime) M.time = (M.time + dir + kTimeChoiceCount) % kTimeChoiceCount;
+    else if (id == kRowTimeProgression) M.timeProgression = (M.timeProgression + dir + kProgressCount) % kProgressCount;
+    else if (id == kRowWeather) M.weather = (M.weather + dir + kWeatherChoiceCount) % kWeatherChoiceCount;
     else if (id == kRowTraffic) M.traffic = (M.traffic + 1 + dir + kTrafficLevelMax + 2) % (kTrafficLevelMax + 2) - 1;  // -1..5, wraps
     else if (id == kRowRacers || id == kRowCops || id == kRowParked) StepCount(id, dir);
     else if (id == kRowWeaponLevel)
@@ -488,8 +489,9 @@ void MeasureLayout() {
     }
     auto value = [&](const char* s) { sprintf(v, "<   %s   >", s); float t = TextW(g_fontReg, v); if (t > vw) vw = t; };
     for (int i = 0; i < kEventModeCount; ++i) value(kEventModeLabels[i]);
-    for (int i = 0; i < kTimeCount; ++i) value(kTimeNames[i]);
-    for (int i = 0; i < kWeatherCount; ++i) value(kWeatherLabels[i]);
+    for (int i = 0; i < kTimeChoiceCount; ++i) value(kTimeNames[i]);
+    for (int i = 0; i < kProgressCount; ++i) value(kProgressNames[i]);
+    for (int i = 0; i < kWeatherChoiceCount; ++i) value(kWeatherLabels[i]);
     for (int i = 0; i < kDifficultyCount; ++i) value(kDifficultyNames[i]);
     value("Event default");
     value("Classic Hot Pursuit");
@@ -666,7 +668,7 @@ void DrawMenu() {
     if (g_tab == kTabSetup) {
         Row(kRowMode, "Mode", kEventModeLabels[M.eventMode]);
         Row(kRowTime, "Time of day", kTimeNames[M.time]);
-        Row(kRowTimeProgression, "Time progression", M.timeProgression ? "On" : "Off");
+        Row(kRowTimeProgression, "Time progression", kProgressNames[M.timeProgression]);
         Row(kRowWeather, "Weather", kWeatherLabels[M.weather]);
         char tr[8];
         sprintf(tr, "%d", M.traffic);

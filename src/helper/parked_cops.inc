@@ -143,6 +143,23 @@ static std::string RoutePath(LONG key) {
     CreateDirectoryA(dir.c_str(), nullptr);
     return dir + "\\route" + std::to_string((long)key) + ".csv";
 }
+// 16.25: the length of an event's route in metres from the header of route<n>_est.csv, 0 = unknown (time progression)
+static float Metres(LONG ev) {
+    LONG key = RouteKey(ev);
+    if (key < 0) return 0;
+    std::string ep = RoutePath(key);
+    ep.insert(ep.size() - 4, "_est");
+    float total = 0, game = 0;
+    if (FILE* f = fopen(ep.c_str(), "r")) {
+        char line[256];
+        while (fgets(line, sizeof line, f) && line[0] == '#') {
+            if (const char* t = strstr(line, "total=")) total = (float)atof(t + 6);
+            if (const char* t = strstr(line, "game length ")) game = (float)atof(t + 12);
+        }
+        fclose(f);
+    }
+    return game > 0 ? game : total;
+}
 // (lock held)
 static void RouteLoad(LONG key) {
     g_bins.clear();
@@ -626,6 +643,7 @@ static int VecHook(lua_State* L, bool dir, lua_CFunction orig) {
 static int __cdecl Hook_Pos(lua_State* L) { return VecHook(L, false, g_origPos); }
 static int __cdecl Hook_Dir(lua_State* L) { return VecHook(L, true, g_origDir); }
 }  // namespace parked
+static float RouteMetres(LONG ev) { return parked::Metres(ev); }
 
 // At launch (event record written): the last `parked` cop entries get placeholder spawn triggers, the rest 0.
 static void ParkedCopsAtLaunch(uint8_t* copList, int cops, int racers, int parked) {

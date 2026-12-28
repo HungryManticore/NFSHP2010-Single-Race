@@ -8,8 +8,10 @@
 
 namespace sr {
 enum EventMode { kModeRace, kModeHotPursuit, kModeCopPursuit, kEventModeCount };
-enum TimeOfDay { kDawn, kMorning, kNoon, kAfternoon, kSunset, kNight, kTimeCount };
-enum Weather { kDry, kWet, kRain, kStorm, kStormRain, kWeatherCount };
+// 16.25: Random is a choice of the menu and the ini only (one past the real values)
+enum TimeOfDay { kDawn, kMorning, kNoon, kAfternoon, kSunset, kNight, kTimeCount, kTimeRandom = kTimeCount, kTimeChoiceCount };
+enum Weather { kDry, kWet, kRain, kStorm, kStormRain, kWeatherCount, kWeatherRandom = kWeatherCount, kWeatherChoiceCount };
+enum TimeProgression { kProgressOff, kProgressSlow, kProgressNormal, kProgressFast, kProgressCount };  // 16.25: +0 / 2 / 6 / 12 h
 enum WeaponsMode { kWeaponsClassic, kWeaponsCustom, kWeaponsModeCount };
 enum Difficulty { kEasy, kMedium, kHard, kDifficultyCount };
 enum Weapon { kRacerSpikeStrip, kRacerEMP, kJammer, kTurbo, kCopSpikeStrip, kCopEMP, kRoadBlock, kHelicopter, kWeaponCount };
