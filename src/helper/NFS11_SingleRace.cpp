@@ -1,5 +1,8 @@
 // NFS11_SingleRace.asi - Single Race helper for the original Need for Speed Hot Pursuit (2010), NFS11.exe 1.0.5.0.
 // v10 (2026-11-26): names of the 23 Remastered-only routes (RouteNames.h, event set v3) set into empty strings.
+// v16.25 (2026-12-28, port of NFSHPR helpers 65 / 66): Time of day and Weather can be Random: a new value at every launch,
+//   shown on the loading screen; a restart keeps it. Time progression is Off / Slow / Normal / Fast (ini On = Normal):
+//   0 / 2 / 6 / 12 hours after the chosen start time, spread over the race's expected length (route length at 60 m/s).
 // v16.24 (2026-12-26): Race Settings menu: the button icons' red and blue were swapped (SR_Overlay9.cpp LoadFonts);
 //   ini [Opponents] Exclude removed.
 // v16.23 (2026-12-26, port of NFSHPR helper 62 / 63): custom grid (grid.inc, SR_Grid.h/.cpp): "Grid" in Race Settings (ini
@@ -125,7 +128,7 @@
 #include <algorithm>
 
 static const DWORD kExpectedTimestamp = 0x4DC1385A;
-static const char* kVersion = "helper 16.24";
+static const char* kVersion = "helper 16.25";
 #include "VehicleTable.h"
 #include "PaintTable.h"
 #include "SR_Grid.h"
@@ -292,6 +295,7 @@ static volatile LONG g_appliedEventId;     // the event the v5 settings were wri
 static void ApplyEventSettings(const char* where);
 static void SetIntroTags(bool singleRace);
 static void LoadEventSettings();
+static void RollConditions();
 
 static int __cdecl Hook_SendCommandLink(lua_State* L) {
     if (lua_gettop(L) >= 1 && lua_type(L, 1) == LUA_TSTRING) {
@@ -313,6 +317,7 @@ static int __cdecl Hook_SendCommandLink(lua_State* L) {
                     InterlockedExchange(&g_srEventId, (LONG)nid);
                     InterlockedExchange(&g_appliedEventId, 0);
                     InterlockedExchange(&g_weaponsWrittenFor, 0);
+                    RollConditions();  // 16.25
                     ApplyEventSettings("launch");
                     SetIntroTags(true);
                 } else {
